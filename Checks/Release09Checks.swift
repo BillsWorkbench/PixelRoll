@@ -13,7 +13,7 @@ import Foundation
         func ready(_ model: LibraryModel) async throws {
             try await eventually("Workspace did not finish loading") { !model.isScanning && !model.isSearching && !model.isRestoringWorkspace }
         }
-        let key = "PixelRoll.librarySession.v1"
+        let key = "fStop.librarySession.v1"
         let root = base.appendingPathComponent("WorkspaceLibrary")
         let group = root.appendingPathComponent("Group")
         try fm.createDirectory(at: group, withIntermediateDirectories: true)
@@ -22,7 +22,7 @@ import Foundation
             try imageData.write(to: url)
             _ = try await NotesStore.shared.save(PhotoNotes(rating: 3, keywords: ["Review"]), photo: url, access: root, expected: nil)
         }
-        let suite = "PixelRoll.workspace-check.\(UUID().uuidString)"
+        let suite = "fStop.workspace-check.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = LibraryModel(defaults: defaults)
@@ -56,16 +56,17 @@ import Foundation
         // Old session data still opens without workspace fields.
         var legacy = saved
         legacy.workspace = nil
-        let legacySuite = "PixelRoll.legacy-check.\(UUID().uuidString)"
+        let legacySuite = "fStop.legacy-check.\(UUID().uuidString)"
         let legacyDefaults = UserDefaults(suiteName: legacySuite)!
         defer { legacyDefaults.removePersistentDomain(forName: legacySuite) }
-        legacyDefaults.set(try JSONEncoder().encode(legacy), forKey: key)
+        legacyDefaults.set(try JSONEncoder().encode(legacy), forKey: "PixelRoll.librarySession.v1")
         let legacyModel = LibraryModel(defaults: legacyDefaults)
+        precondition(legacyDefaults.data(forKey: key) != nil)
         legacyModel.restoreSession()
         try await ready(legacyModel)
         precondition(legacyModel.workspace.showingInformation && !legacyModel.notesFilter.active)
         // A stale scroll target and a removed selected photo fall back safely.
-        let staleSuite = "PixelRoll.stale-workspace.\(UUID().uuidString)"
+        let staleSuite = "fStop.stale-workspace.\(UUID().uuidString)"
         let staleDefaults = UserDefaults(suiteName: staleSuite)!
         defer { staleDefaults.removePersistentDomain(forName: staleSuite) }
         staleDefaults.set(savedData, forKey: key)
@@ -83,7 +84,7 @@ import Foundation
         let existing = recoveryRoot.appendingPathComponent("Existing.jpg")
         try imageData.write(to: missing)
         try imageData.write(to: existing)
-        let recoverySuite = "PixelRoll.missing-pending.\(UUID().uuidString)"
+        let recoverySuite = "fStop.missing-pending.\(UUID().uuidString)"
         let recoveryDefaults = UserDefaults(suiteName: recoverySuite)!
         defer { recoveryDefaults.removePersistentDomain(forName: recoverySuite) }
         let original = LibraryModel(defaults: recoveryDefaults)
@@ -110,7 +111,7 @@ import Foundation
         let existingID = recovered.photos.first { $0.url.lastPathComponent == "Existing.jpg" }!.id
         recovered.editNotes(PhotoNotes(rating: 2), for: existingID)
         try await eventually("Existing pending photo didn't save") { recovered.noteDrafts[existingID] == nil && recovered.notes(for: existingID).rating == 2 }
-        let journals = recoveryDefaults.dictionary(forKey: "PixelRoll.pendingNotes.v1") as! [String: Data]
+        let journals = recoveryDefaults.dictionary(forKey: "fStop.pendingNotes.v1") as! [String: Data]
         let journalKey = recoveryRoot.resolvingSymlinksInPath().standardizedFileURL.path
         let retained = try JSONDecoder().decode([PendingNote].self, from: journals[journalKey]!)
         precondition(retained.contains { $0.photo == "Missing.jpg" && $0.notes.rating == 5 })
@@ -134,7 +135,7 @@ import Foundation
         var offlineSession = saved
         offlineSession.libraryPath = base.appendingPathComponent("OfflineLibrary").path
         offlineSession.workspace = LibraryWorkspace()
-        let offlineSuite = "PixelRoll.offline-bookmark.\(UUID().uuidString)"
+        let offlineSuite = "fStop.offline-bookmark.\(UUID().uuidString)"
         let offlineDefaults = UserDefaults(suiteName: offlineSuite)!
         defer { offlineDefaults.removePersistentDomain(forName: offlineSuite) }
         var offlineObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(offlineSession)) as! [String: Any]

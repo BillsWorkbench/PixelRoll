@@ -122,7 +122,7 @@ import UniformTypeIdentifiers
         let invalidated = await fresh.renders; precondition(invalidated == 2)
         print("PASS: edited thumbnails persist, ignore preset-name-only changes, replace old settings, reset to originals and invalidate on source changes")
 
-        if let path = ProcessInfo.processInfo.environment["PIXELROLL_PERFORMANCE_SAMPLE"] {
+        if let path = ProcessInfo.processInfo.environment["FSTOP_PERFORMANCE_SAMPLE"] {
             let raw = PhotoFile(url: URL(fileURLWithPath: path))
             let rawRenderer = DevelopRenderer()
             let start = Date()

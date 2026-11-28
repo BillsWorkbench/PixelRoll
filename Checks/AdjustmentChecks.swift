@@ -42,13 +42,19 @@ import CoreGraphics
         let empty = try await presets.read(root: root)
         let preset = DevelopPreset(name: "Warm Travel", adjustments: adjustments)
         let stored = try await presets.save([preset], root: root, expected: empty.revision)
+        let oldPresetURL = root.appendingPathComponent(".pixelroll-presets.json")
+        try FileManager.default.moveItem(at: PresetStore.url(root), to: oldPresetURL)
         let fresh = try await PresetStore().read(root: root)
         precondition(fresh.presets == [preset])
         do { _ = try await presets.save([], root: root, expected: nil); preconditionFailure("Preset conflict ignored") } catch { precondition(error is NotesError) }
         _ = try await presets.save([DevelopPreset(id: preset.id, name: preset.name, adjustments: PhotoAdjustments())], root: root, expected: stored.revision)
-        print("PASS: portable presets survive fresh reads, update by identity and protect concurrent writes")
+        let renamedPresets = try await presets.read(root: root)
+        precondition(renamedPresets.presets.first?.adjustments == PhotoAdjustments())
+        let untouchedOldPreset = try Data(contentsOf: oldPresetURL)
+        precondition(untouchedOldPreset == stored.revision)
+        print("PASS: portable presets read legacy files, save under the new name and protect concurrent writes")
 
-        let suite = "PixelRoll.adjustments.\(UUID().uuidString)"
+        let suite = "fStop.adjustments.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = LibraryModel(defaults: defaults)

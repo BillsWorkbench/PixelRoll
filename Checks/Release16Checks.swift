@@ -23,7 +23,7 @@ import UniformTypeIdentifiers
             provider: provider,decode: nil,shouldInterpolate: false,intent: .defaultIntent)!
         let writer = CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString,1,nil)!
         let metadata: [CFString: Any] = [kCGImagePropertyOrientation: 6,
-            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake:"PixelRoll QA",kCGImagePropertyTIFFModel:"Export Chart",kCGImagePropertyTIFFOrientation:6],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake:"fStop QA",kCGImagePropertyTIFFModel:"Export Chart",kCGImagePropertyTIFFOrientation:6],
             kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings:[400],kCGImagePropertyExifExposureTime:0.01],
             kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude:37.0,kCGImagePropertyGPSLatitudeRef:"N",kCGImagePropertyGPSLongitude:115.0,kCGImagePropertyGPSLongitudeRef:"W"]]
         CGImageDestinationAddImage(writer,image,metadata as CFDictionary); precondition(CGImageDestinationFinalize(writer))
@@ -129,7 +129,7 @@ import UniformTypeIdentifiers
         for _ in 0..<400 { if !controller.busy { break }; try await Task.sleep(for:.milliseconds(20)) }
         precondition(!controller.busy && controller.saved == 1 && controller.failures.count == 1 && controller.completed == 2)
         print("PASS: batch cancellation stops remaining photos with accurate saved counts; failed photos are reported while later exports continue")
-        if let path = ProcessInfo.processInfo.environment["PIXELROLL_RAW_FIXTURES"] {
+        if let path = ProcessInfo.processInfo.environment["FSTOP_RAW_FIXTURES"] {
             let fixtures = URL(fileURLWithPath:path)
             for name in ["03-Nikon.NEF","04-Leica.dng"] {
                 let photo = PhotoFile(url:fixtures.appendingPathComponent(name)), before = try Data(contentsOf:fixtures.appendingPathComponent(name))

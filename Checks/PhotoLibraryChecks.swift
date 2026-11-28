@@ -9,7 +9,7 @@ import Combine
 struct Check {
     @MainActor static func main() async throws {
         let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent("PixelRoll-check-" + UUID().uuidString, isDirectory: true)
+        let base = fm.temporaryDirectory.appendingPathComponent("fStop-check-" + UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: base) }
         let root = base.appendingPathComponent("Photos", isDirectory: true)
         try fm.createDirectory(at: root.appendingPathComponent("Trip/Nested"), withIntermediateDirectories: true)
@@ -185,7 +185,7 @@ struct Check {
         precondition(SessionPaths.resolve(relative, within: root)?.lastPathComponent == "Sample.png")
         print("PASS: case-insensitive filename/path search, multiword search, empty/no matches, safe relative session paths")
 
-        let suite = "PixelRoll.checks." + UUID().uuidString
+        let suite = "fStop.checks." + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
         func waitForScan(_ model: LibraryModel) async throws {
@@ -257,7 +257,7 @@ struct Check {
         precondition(model.photos.isEmpty)
         model.includesSubfolders = true
         model.selection.id = nestedPhoto.id
-        precondition(preferences.data(forKey: "PixelRoll.librarySession.v1") != nil, "Bookmark couldn't be saved")
+        precondition(preferences.data(forKey: "fStop.librarySession.v1") != nil, "Bookmark couldn't be saved")
         let restored = LibraryModel(defaults: preferences)
         restored.restoreSession()
         try await waitForScan(restored)
@@ -275,12 +275,12 @@ struct Check {
         try await waitForSearch(searchRestored)
         precondition(searchRestored.searchQuery == "Canon" && searchRestored.photos.count == 1)
         precondition(searchRestored.photos[0].url.lastPathComponent == "Scoped.jpg")
-        let savedRecord = preferences.data(forKey: "PixelRoll.librarySession.v1")
+        let savedRecord = preferences.data(forKey: "fStop.librarySession.v1")
         try fm.removeItem(at: root)
         let unavailable = LibraryModel(defaults: preferences)
         unavailable.restoreSession()
         precondition(unavailable.sessionNotice != nil && unavailable.photos.isEmpty)
-        precondition(preferences.data(forKey: "PixelRoll.librarySession.v1") == savedRecord)
+        precondition(preferences.data(forKey: "fStop.librarySession.v1") == savedRecord)
         print("PASS: search session restoration, unavailable library recovery preserves saved session")
 
         let natural = [PhotoFile(url: base.appendingPathComponent("IMG_10.jpg")), PhotoFile(url: base.appendingPathComponent("IMG_2.jpg"))]
@@ -299,7 +299,7 @@ struct Check {
 
         let liveRoot = base.appendingPathComponent("Live", isDirectory: true)
         try fm.createDirectory(at: liveRoot.appendingPathComponent("Group"), withIntermediateDirectories: true)
-        let liveSuite = "PixelRoll.live." + UUID().uuidString
+        let liveSuite = "fStop.live." + UUID().uuidString
         let liveDefaults = UserDefaults(suiteName: liveSuite)!
         defer { liveDefaults.removePersistentDomain(forName: liveSuite) }
         let live = LibraryModel(defaults: liveDefaults)
@@ -406,11 +406,11 @@ struct Check {
         precondition(packageUpdate.photos.count == folderMoved.photos.count)
         print("PASS: single-file updates/removals inspect one source, unrelated folders stay unchanged, incoming and moved subtrees reconcile, package exclusions survive incremental events")
 
-        let recordBeforeDisconnect = liveDefaults.data(forKey: "PixelRoll.librarySession.v1")
+        let recordBeforeDisconnect = liveDefaults.data(forKey: "fStop.librarySession.v1")
         let parked = base.appendingPathComponent("Disconnected", isDirectory: true)
         try fm.moveItem(at: liveRoot, to: parked)
         try await eventually("Unavailable library wasn't detected") { live.libraryUnavailable }
-        precondition(liveDefaults.data(forKey: "PixelRoll.librarySession.v1") == recordBeforeDisconnect)
+        precondition(liveDefaults.data(forKey: "fStop.librarySession.v1") == recordBeforeDisconnect)
         try fm.moveItem(at: parked, to: liveRoot)
         try await eventually("Reconnected library wasn't restored") { !live.libraryUnavailable && !live.isScanning && live.sessionNotice == nil }
         print("PASS: unavailable library preserves saved session; reconnection resumes automatically")
@@ -479,7 +479,7 @@ struct Check {
         precondition(rawAfter == originalRaw && jpegAfter == originalJPEG)
         print("PASS: sidecar round trip, basename collisions, unknown fields, stale-save conflicts, malformed/newer formats, symlinks, original bytes unchanged")
 
-        let notesSuite = "PixelRoll.notes." + UUID().uuidString
+        let notesSuite = "fStop.notes." + UUID().uuidString
         let notesDefaults = UserDefaults(suiteName: notesSuite)!
         defer { notesDefaults.removePersistentDomain(forName: notesSuite) }
         let notesModel = LibraryModel(defaults: notesDefaults)
@@ -606,7 +606,7 @@ struct Check {
         var pending = notesModel.draft(for: recoveryID)
         pending.caption = "Recovered automatic caption"
         notesModel.editNotes(pending, for: recoveryID)
-        precondition(notesDefaults.dictionary(forKey: "PixelRoll.pendingNotes.v1") != nil)
+        precondition(notesDefaults.dictionary(forKey: "fStop.pendingNotes.v1") != nil)
         let recoveredModel = LibraryModel(defaults: notesDefaults)
         recoveredModel.restoreSession()
         try await waitForScan(recoveredModel)
@@ -673,7 +673,7 @@ struct Check {
         try fm.createDirectory(at: failureRoot, withIntermediateDirectories: true)
         let failurePhoto = failureRoot.appendingPathComponent("Sample.png")
         try originalJPEG.write(to: failurePhoto)
-        let failureDefaults = UserDefaults(suiteName: "PixelRoll.permission-check.\(UUID().uuidString)")!
+        let failureDefaults = UserDefaults(suiteName: "fStop.permission-check.\(UUID().uuidString)")!
         let failureModel = LibraryModel(defaults: failureDefaults)
         failureModel.open(failureRoot)
         try await waitForScan(failureModel)
@@ -682,7 +682,7 @@ struct Check {
         failureModel.editNotes(PhotoNotes(rating: 3), for: failureID)
         try await eventually("Permission failure was not retained") { failureModel.noteSaveErrors[failureID] != nil }
         precondition(failureModel.needsWriteAccessRepair && failureModel.draft(for: failureID).rating == 3)
-        precondition(failureDefaults.dictionary(forKey: "PixelRoll.pendingNotes.v1") != nil)
+        precondition(failureDefaults.dictionary(forKey: "fStop.pendingNotes.v1") != nil)
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: failureRoot.path)
         try failureModel.authorizeOrganizing(failureRoot)
         failureModel.retryAutomaticSaves(for: [failureID])
@@ -803,6 +803,19 @@ struct Check {
         try await Release14Checks.run(base: base)
         try await Release15Checks.run(base: base)
         try await Release16Checks.run(base: base)
+        let sampleRatios = [1.5, 1.5, 1.5, 2.0 / 3, 2.0 / 3, 2.0 / 3, 1.5, 2.8, 0.5]
+        let available = 710.0
+        let bento = BentoRow.pack(sampleRatios, width: available, targetHeight: 128)
+        precondition(bento.flatMap { $0.photos } == Array(sampleRatios.indices))
+        precondition(bento.contains { $0.photos.contains(3) && $0.photos.contains(5) })
+        for row in bento {
+            precondition(row.widths.reduce(0, +) + Double(row.widths.count - 1) * BentoRow.gap <= available + 0.001)
+            for (index, width) in zip(row.photos, row.widths) {
+                precondition(abs((width - 2 * BentoRow.frame) / row.height - sampleRatios[index]) < 0.001)
+            }
+        }
+        print("PASS: Bento packs consecutive portraits together, preserves order and aspect ratios, and fits the available width")
+        try await ImportChecks.run(base: base, image: image)
 
     }
 }

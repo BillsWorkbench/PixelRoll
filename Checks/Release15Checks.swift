@@ -76,7 +76,7 @@ import UniformTypeIdentifiers
         let after = try Data(contentsOf: url); precondition(after == originalBytes)
         print("PASS: unsupported profiles are reported honestly, resetting is exact and source bytes remain untouched")
         // Real RAW fixtures are optional, supplied as disposable copies for release verification.
-        if let path = ProcessInfo.processInfo.environment["PIXELROLL_RAW_FIXTURES"] {
+        if let path = ProcessInfo.processInfo.environment["FSTOP_RAW_FIXTURES"] {
             let fixtures = URL(fileURLWithPath: path)
             for name in ["03-Nikon.NEF", "04-Leica.dng"] {
                 let photo = PhotoFile(url: fixtures.appendingPathComponent(name))

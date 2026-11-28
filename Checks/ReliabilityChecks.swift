@@ -11,7 +11,7 @@ import Combine
         for number in 0..<130 {
             try imageData.write(to: group.appendingPathComponent(String(format: "Photo-%03d.jpg", number)))
         }
-        let suite = "PixelRoll.reliability.\(UUID().uuidString)"
+        let suite = "fStop.reliability.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = LibraryModel(defaults: defaults)
