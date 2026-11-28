@@ -40,5 +40,6 @@ In Xcode, select the **fStop** scheme and choose **Run**.
 
 ## Backlog and feedback
 
+- [Browse the design references](docs/design/) for the original icon, appearance concept, and style board.
 - [Read BACKLOG.md](https://github.com/BillsWorkbench/fStop/blob/v0.17/BACKLOG.md) for planned features and known issues.
 - [Report an issue](https://github.com/BillsWorkbench/fStop/issues) with your fStop version, macOS version, file format, and steps to reproduce it.
