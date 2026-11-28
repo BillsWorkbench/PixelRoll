@@ -104,7 +104,7 @@ extension PhotoScanner {
                 continue
             }
             guard values.isRegularFile == true, values.isSymbolicLink != true, values.isHidden != true,
-                  isPhoto(url, type: values.contentType) else { remove(path); continue }
+                  isMedia(url, type: values.contentType) else { remove(path); continue }
             let photo = PhotoFile(url: url, modifiedDate: values.contentModificationDate, fileSize: values.fileSize)
             photos[path] = photo
             notes.removeValue(forKey: photo.id); errors.removeValue(forKey: photo.id)

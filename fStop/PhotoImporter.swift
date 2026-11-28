@@ -211,7 +211,7 @@ actor PhotoImporter {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey]
         let values = try source.resourceValues(forKeys: keys)
         guard values.isRegularFile == true, values.isSymbolicLink != true,
-              !source.lastPathComponent.hasPrefix("."), PhotoScanner.isPhoto(source, type: values.contentType),
+              !source.lastPathComponent.hasPrefix("."), PhotoScanner.isMedia(source, type: values.contentType),
               let fingerprint = PhotoFingerprint.read(source) else { throw PhotoImportError.invalidSource }
 
         let original = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
@@ -259,7 +259,7 @@ actor PhotoImporter {
         for peer in peers {
             guard let values = try? peer.resourceValues(forKeys: comparisonKeys),
                   values.isRegularFile == true, values.isSymbolicLink != true, values.fileSize == stagedSize,
-                  PhotoScanner.isPhoto(peer, type: values.contentType) else { continue }
+                  PhotoScanner.isMedia(peer, type: values.contentType) else { continue }
             if files.contentsEqual(atPath: peer.path, andPath: staged.path) { return nil }
         }
 

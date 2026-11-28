@@ -20,8 +20,10 @@ struct DevelopView: View {
                 Divider()
                 ZStack {
                     Color(white: 0.09)
-                    if let rendered {
-                        DevelopCanvas(image: rendered.image, actualPixels: actualPixels, photoID: photo?.id ?? URL(fileURLWithPath: "/"), crop: !loading && renderedPhoto == photo ? settings.cropDraft : nil, cropChanged: { settings.cropDraft = $0 }, sample: settings.pickingGray && !loading && renderedAdjustments == PhotoAdjustments() ? { point in sampleGray(rendered.image, point: point) } : nil)
+                    if let photo, photo.isVideo, let root = library.root, !library.libraryUnavailable {
+                        VideoPreview(photo: photo, root: root).id(photo.id)
+                    } else if let rendered {
+                        DevelopCanvas(image: rendered.image, actualPixels: actualPixels, photoID: photo?.id ?? URL(fileURLWithPath: "/"), crop: !loading && renderedPhoto == photo ? settings.cropDraft : nil, cropChanged: { settings.cropDraft = $0 }, sample: sampleAction(rendered.image), redEyeRadius: settings.correctingRedEye ? settings.redEyeRadius : nil, redEyeDraft: settings.redEyeDraft, changeRedEyeDraft: { settings.redEyeDraft = $0 })
                     }
                     if library.libraryUnavailable {
                         ContentUnavailableView("Library Unavailable", systemImage: "externaldrive.badge.exclamationmark", description: Text("Reconnect the photo drive, then return to Library to check again."))
@@ -43,7 +45,7 @@ struct DevelopView: View {
         .frame(minHeight: 500)
         .task(id: Request(photo: photo, full: actualPixels, epoch: library.thumbnailEpoch, adjustments: renderAdjustments, interactive: settings.interacting)) {
             if renderedPhoto != photo { rendered = nil }; failed = false
-            guard let photo, let root = library.root, !library.libraryUnavailable else { loading = false; return }
+            guard let photo, !photo.isVideo, let root = library.root, !library.libraryUnavailable else { loading = false; return }
             loading = true
             let adjustments = renderAdjustments
             do { try await Task.sleep(for: .milliseconds(settings.interacting ? 16 : 60)) } catch { return }
@@ -51,16 +53,14 @@ struct DevelopView: View {
             guard !Task.isCancelled else { return }
             rendered = result; renderedPhoto = photo; renderedAdjustments = adjustments; failed = result == nil; loading = false
         }
-        .onChange(of: photo?.id) { _, _ in settings.before = false; settings.pickingGray = false; settings.cropDraft = nil }
-        .onDisappear { settings.pickingGray = false; settings.before = false; settings.cropDraft = nil; settings.interacting = false }
-        .onKeyPress(.escape) { settings.pickingGray = false; settings.cropDraft = nil; settings.interacting = false; return .handled }
-        .toolbar {
-            ToolbarItemGroup {
-                Button { library.revealInFinder() } label: { Label("Reveal in Finder", systemImage: "folder") }
-                    .disabled(photo == nil || library.libraryUnavailable)
-                Button(action: library.chooseFolder) { Label("Open Folder", systemImage: "folder.badge.plus") }
+        .onChange(of: photo?.id) { _, _ in settings.before = false; settings.pickingGray = false; settings.correctingRedEye = false; settings.cropDraft = nil }
+        .onDisappear { settings.pickingGray = false; settings.correctingRedEye = false; settings.before = false; settings.cropDraft = nil; settings.interacting = false }
+        .onKeyPress(.escape) {
+            if settings.redEyeDraft != nil {
+                settings.redEyeDraft = nil
+                return .handled
             }
-        }
+            settings.pickingGray = false; settings.correctingRedEye = false; settings.cropDraft = nil; settings.interacting = false; return .handled }
     }
 
     private func select(_ photo: PhotoFile, modifiers: NSEvent.ModifierFlags) {
@@ -71,9 +71,35 @@ struct DevelopView: View {
     private var renderAdjustments: PhotoAdjustments {
         if settings.before || settings.pickingGray { return PhotoAdjustments() }
         var values = photo.map { library.draft(for: $0.id).adjustments } ?? PhotoAdjustments()
+        if settings.correctingRedEye {
+            // The mouse places corrections in the original image geometry.
+            values.clockwiseTurns = 0
+            values.crop = PhotoCrop()
+            values.distortion = 0
+            if let draft = settings.redEyeDraft { values.redEyeSpots.append(draft) }
+            return values
+        }
         if let crop = settings.cropDraft { values.crop = crop.preview }
         return values
     }
+    private func sampleAction(_ image: CGImage) -> ((CGPoint) -> Void)? {
+        guard !loading, renderedPhoto == photo, renderedAdjustments.visual == renderAdjustments.visual else { return nil }
+        if settings.pickingGray { return { sampleGray(image, point: $0) } }
+        if settings.correctingRedEye && settings.redEyeDraft == nil { return { placePupil(at: $0) } }
+        return nil
+    }
+
+    private func placePupil(at point: CGPoint) {
+        guard let photo, !photo.isVideo else { return }
+        let values = library.draft(for: photo.id).adjustments
+        guard values.redEyeSpots.count < 32 else {
+            settings.error = "This photo already has 32 red-eye corrections."
+            return
+        }
+        settings.redEyeDraft = RedEyeSpot(x: point.x, y: point.y, radius: settings.redEyeRadius)
+        settings.error = nil
+    }
+
     private func sampleGray(_ image: CGImage, point: CGPoint) {
         guard let photo else { return }
         guard let gains = GrayBalance.gains(image: image, x: point.x, y: point.y) else {
@@ -103,6 +129,7 @@ struct DevelopView: View {
                 Text("Click neutral gray").font(.caption).foregroundStyle(.secondary)
                 Button("Cancel") { settings.pickingGray = false }.keyboardShortcut(.cancelAction)
             }
+            else if settings.correctingRedEye { Text(settings.redEyeDraft == nil ? "Click a red pupil" : "Drag to move or resize the circle").font(.caption.bold()) }
             else if settings.cropDraft != nil { Text("Crop Preview").font(.caption.bold()) }
             else if settings.before { Text("Before").font(.caption.bold()) }
             Spacer(minLength: 6)
@@ -114,10 +141,10 @@ struct DevelopView: View {
                 Text("Fit").tag(false)
                 Text("100%").tag(true)
             }.pickerStyle(.segmented).labelsHidden().frame(width: 120)
-                .disabled(photo == nil || library.libraryUnavailable)
+                .disabled(photo == nil || photo?.isVideo == true || library.libraryUnavailable)
             Button(settings.before ? "Show After" : "Show Before", systemImage: "rectangle.lefthalf.inset.filled") {
-                settings.cropDraft = nil; settings.pickingGray = false; settings.before.toggle()
-            }.labelStyle(.iconOnly).disabled(photo == nil)
+                settings.cropDraft = nil; settings.pickingGray = false; settings.correctingRedEye = false; settings.before.toggle()
+            }.labelStyle(.iconOnly).disabled(photo == nil || photo?.isVideo == true)
                 .tint(settings.before ? .accentColor : .primary)
                 .help(settings.before ? "Show your adjustments" : "Show the original without adjustments")
         }.padding(12).frame(height: 64)

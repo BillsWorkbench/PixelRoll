@@ -1,7 +1,7 @@
 import Foundation
 import UniformTypeIdentifiers
 
-struct PhotoFile: Identifiable, Hashable, Sendable {
+nonisolated struct PhotoFile: Identifiable, Hashable, Sendable {
     let url: URL
     let modifiedDate: Date?
     let fileSize: Int?
@@ -11,6 +11,7 @@ struct PhotoFile: Identifiable, Hashable, Sendable {
         self.fileSize = fileSize
     }
     nonisolated var id: URL { url }
+    nonisolated var isVideo: Bool { PhotoScanner.isVideo(url) }
 }
 
 struct ScanResult: Sendable {
@@ -30,6 +31,15 @@ struct ScanResult: Sendable {
 
 enum PhotoScanner {
     nonisolated static let rawExtensions = ["nef", "nrw", "dng", "arw", "cr2", "cr3", "raf", "orf", "rw2", "pef", "srw"]
+
+    nonisolated static func isVideo(_ url: URL) -> Bool {
+        let suffix = url.pathExtension.lowercased()
+        return suffix == "avi" || UTType(filenameExtension: suffix)?.conforms(to: .movie) == true
+    }
+
+    nonisolated static func isMedia(_ url: URL, type: UTType?) -> Bool {
+        isPhoto(url, type: type) || isVideo(url)
+    }
 
     nonisolated static func isPhoto(_ url: URL, type: UTType?) -> Bool {
         type?.conforms(to: .image) == true || rawExtensions.contains(url.pathExtension.lowercased())
@@ -65,7 +75,7 @@ enum PhotoScanner {
                     continue
                 }
                 guard values.isRegularFile == true else { continue }
-                if isPhoto(url, type: values.contentType) {
+                if isMedia(url, type: values.contentType) {
                     photos.append(PhotoFile(url: url, modifiedDate: values.contentModificationDate, fileSize: values.fileSize))
                     guard includeNotes else { continue }
                     let sidecar = NotesStore.sidecar(for: url)

@@ -29,13 +29,15 @@ nonisolated struct PhotoAdjustments: Codable, Equatable, Sendable {
     var vignette = 0.0
     var redFringe = 0.0
     var blueFringe = 0.0
+    var redEyeSpots: [RedEyeSpot] = []
+    var clockwiseTurns = 0
     var crop = PhotoCrop()
     var curves = PhotoCurves()
     var presetID: UUID?
     var valid: Bool {
         [exposure, contrast, highlights, shadows, whites, blacks, temperature, tint, redGain, greenGain, blueGain].allSatisfy(\.isFinite) &&
         (-5...5).contains(exposure) && [contrast, highlights, shadows, whites, blacks, tint, vibrance, saturation, texture, clarity, dehaze, distortion, vignette].allSatisfy { (-100...100).contains($0) } &&
-        (2000...12000).contains(temperature) && [redGain, greenGain, blueGain].allSatisfy { (0.1...8).contains($0) } && (0...150).contains(sharpening) && [luminanceNoise, colorNoise].allSatisfy { (0...100).contains($0) } && [redFringe, blueFringe].allSatisfy { (-10...10).contains($0) } && crop.valid && curves.valid
+        (2000...12000).contains(temperature) && [redGain, greenGain, blueGain].allSatisfy { (0.1...8).contains($0) } && (0...150).contains(sharpening) && [luminanceNoise, colorNoise].allSatisfy { (0...100).contains($0) } && [redFringe, blueFringe].allSatisfy { (-10...10).contains($0) } && redEyeSpots.count <= 32 && redEyeSpots.allSatisfy(\.valid) && (0...3).contains(clockwiseTurns) && crop.valid && curves.valid
     }
     var contrastMultiplier: Double { 1 + contrast / 100 }
     var visual: Self { var copy = self; copy.presetID = nil; return copy }
@@ -47,7 +49,7 @@ nonisolated struct PhotoAdjustments: Codable, Equatable, Sendable {
 }
 
 extension PhotoAdjustments {
-    enum CodingKeys: String, CodingKey { case exposure, contrast, highlights, shadows, whites, blacks, whiteBalance, temperature, tint, redGain, greenGain, blueGain, vibrance, saturation, sharpening, luminanceNoise, colorNoise, texture, clarity, dehaze, lensProfile, distortion, vignette, redFringe, blueFringe, crop, curves, presetID }
+    enum CodingKeys: String, CodingKey { case exposure, contrast, highlights, shadows, whites, blacks, whiteBalance, temperature, tint, redGain, greenGain, blueGain, vibrance, saturation, sharpening, luminanceNoise, colorNoise, texture, clarity, dehaze, lensProfile, distortion, vignette, redFringe, blueFringe, redEyeSpots, clockwiseTurns, crop, curves, presetID }
     nonisolated init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -76,10 +78,25 @@ extension PhotoAdjustments {
         redFringe = try values.decodeIfPresent(Double.self, forKey: .redFringe) ?? redFringe
         blueFringe = try values.decodeIfPresent(Double.self, forKey: .blueFringe) ?? blueFringe
         lensProfile = try values.decodeIfPresent(LensProfile.self, forKey: .lensProfile) ?? lensProfile
+        redEyeSpots = try values.decodeIfPresent([RedEyeSpot].self, forKey: .redEyeSpots) ?? []
+        clockwiseTurns = try values.decodeIfPresent(Int.self, forKey: .clockwiseTurns) ?? 0
         crop = try values.decodeIfPresent(PhotoCrop.self, forKey: .crop) ?? crop
         curves = try values.decodeIfPresent(PhotoCurves.self, forKey: .curves) ?? curves
         presetID = try values.decodeIfPresent(UUID.self, forKey: .presetID)
         guard valid else { throw NotesError.invalid }
+    }
+}
+
+// Pupil centers use the uncropped image with its original orientation and a bottom-left origin.
+nonisolated struct RedEyeSpot: Codable, Equatable, Sendable {
+    var x: Double
+    var y: Double
+    var radius: Double
+    var darkening: Double? = nil
+
+    var valid: Bool {
+        (0...1).contains(x) && (0...1).contains(y) && (0.002...0.08).contains(radius) &&
+        (0...1).contains(darkening ?? 0)
     }
 }
 

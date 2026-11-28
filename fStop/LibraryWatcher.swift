@@ -68,7 +68,7 @@ nonisolated final class LibraryWatcher {
         guard flags == 0 || flags & content != 0 else { return false }
         if flags == 0 || flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0 { return true }
         let ext = url.pathExtension.lowercased()
-        return ext == NotesStore.fileExtension || PhotoScanner.isPhoto(url, type: UTType(filenameExtension: ext))
+        return ext == NotesStore.fileExtension || PhotoScanner.isMedia(url, type: UTType(filenameExtension: ext))
     }
 
     deinit {

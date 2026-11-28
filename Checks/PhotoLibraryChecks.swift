@@ -512,10 +512,10 @@ struct Check {
         precondition(afterConflict == externalSnapshot.revision && notesModel.noteDrafts[rawID]?.caption == draft.caption)
         notesModel.operationError = nil
         notesModel.discardDraft(for: rawID)
-        notesModel.selectFolder(tripFolder)
+        notesModel.selectFolder(year)
         notesModel.selection.id = rawID
         notesModel.updateDraft(draft, for: rawID)
-        try notesModel.renameFolder(tripFolder, to: "Renamed", parentAccess: year)
+        try notesModel.renameFolder(tripFolder, to: "Renamed", parentAccess: year, selectRenamed: true)
         try await waitForScan(notesModel)
         let renamedID = notesModel.selection.id!
         precondition(notesModel.selectedFolder?.lastPathComponent == "Renamed")

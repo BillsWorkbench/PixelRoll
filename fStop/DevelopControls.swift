@@ -9,7 +9,7 @@ struct DevelopControls: View {
     @State private var undoOpen = false
     @State private var curveChannel = CurveChannel.rgb
     private var values: PhotoAdjustments { photo.map { library.draft(for: $0.id).adjustments } ?? PhotoAdjustments() }
-    private var editable: Bool { photo != nil && !library.libraryUnavailable && photo.map { library.noteErrors[$0.id] == nil } == true }
+    private var editable: Bool { photo?.isVideo == false && !library.libraryUnavailable && photo.map { library.noteErrors[$0.id] == nil } == true }
     private var photo: PhotoFile? { library.photos.first { $0.id == library.selection.id } }
     var body: some View {
         VStack(spacing: 0) {
@@ -37,13 +37,50 @@ struct DevelopControls: View {
                                 Text("Sampled Gray").tag(PhotoAdjustments.WhiteBalance.gray)
                             }
                             Button("Pick Gray", systemImage: settings.pickingGray ? "eyedropper.full" : "eyedropper") {
-                                settings.cropDraft = nil; settings.before = false; settings.pickingGray.toggle()
+                                settings.cropDraft = nil; settings.before = false; settings.correctingRedEye = false; settings.pickingGray.toggle()
                             }.labelStyle(.iconOnly).tint(settings.pickingGray ? .accentColor : .primary)
                                 .help("Click a neutral gray area in the photo. Escape cancels.")
                         }.disabled(!editable)
                         liveAdjustment("Temperature", key: \.temperature, range: 2000...12000, step: 50)
                         liveAdjustment("Tint", key: \.tint)
                     }
+                    section("Red-eye Removal") {
+                        Button(settings.correctingRedEye ? "Done Correcting Red-eye" : "Select Red Pupils", systemImage: "eye") {
+                            settings.cropDraft = nil
+                            settings.pickingGray = false
+                            settings.before = false
+                            settings.correctingRedEye.toggle()
+                        }
+                        if settings.correctingRedEye {
+                            if settings.redEyeDraft != nil {
+                                Text("Drag inside the circle to move it. Drag its edge to resize.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Slider(value: Binding(get: { settings.redEyeDraft?.darkening ?? 0 }, set: { settings.redEyeDraft?.darkening = $0 }), in: 0...1) {
+                                    Text("Darken Pupil")
+                                }
+                                HStack {
+                                    Button("Apply Correction", action: applyRedEye)
+                                        .keyboardShortcut(.return, modifiers: [])
+                                    Button("Cancel") { settings.redEyeDraft = nil }
+                                }
+                            } else {
+                                Text("Click the center of a red pupil to place a correction.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Slider(value: $settings.redEyeRadius, in: 0.003...0.06) { Text("Pupil Size") }
+                            }
+                        }
+                        if !values.redEyeSpots.isEmpty {
+                            Text("Darken Last Correction").font(.caption)
+                            DottedSlider(value: Binding(get: { values.redEyeSpots.last?.darkening ?? 0 }, set: { amount in
+                                edit { adjustments in
+                                    guard let index = adjustments.redEyeSpots.indices.last else { return }
+                                    adjustments.redEyeSpots[index].darkening = amount
+                                }
+                            }), range: 0...1, step: 0.01, editingChanged: setInteraction)
+                            .accessibilityLabel("Darken Last Correction")
+                            Button("Clear Red-eye Corrections") { settings.redEyeDraft = nil; edit { $0.redEyeSpots.removeAll() } }
+                        }
+                    }.disabled(!editable)
                     section("Curves") {
                         Picker("Channel", selection: $curveChannel) {
                             ForEach(CurveChannel.allCases) { Text($0.rawValue).tag($0) }
@@ -143,6 +180,15 @@ struct DevelopControls: View {
             }.disabled(!editable).fixedSize()
         }.controlSize(.small)
     }
+    private func applyRedEye() {
+        guard editable, let photo, let draft = settings.redEyeDraft, draft.valid,
+              values.redEyeSpots.count < 32 else { return }
+        var adjusted = values
+        adjusted.redEyeSpots.append(draft)
+        library.setAdjustments(adjusted, for: [photo.id], action: "Remove Red-eye")
+        settings.redEyeDraft = nil
+    }
+
     private func edit(_ change: (inout PhotoAdjustments) -> Void) {
         guard editable, let photo else { return }
         var changed = values; change(&changed)

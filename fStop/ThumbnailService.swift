@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import AVFoundation
 import CoreGraphics
 import UniformTypeIdentifiers
 
@@ -21,7 +22,7 @@ actor ThumbnailService {
     }
 
     // Serial decoding prioritizes requests from visible cells; nothing pre-generates the entire library.
-    func thumbnail(for url: URL, root: URL, modifiedDate: Date? = nil) -> CGImage? {
+    func thumbnail(for url: URL, root: URL, modifiedDate: Date? = nil) async -> CGImage? {
         guard !Task.isCancelled else { return nil }
         let scoped = root.startAccessingSecurityScopedResource()
         defer { if scoped { root.stopAccessingSecurityScopedResource() } }
@@ -40,14 +41,21 @@ actor ThumbnailService {
             return image
         }
         sourceDecodes += 1
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        let decoded: CGImage?
+        if PhotoScanner.isVideo(url) {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 360, height: 360)
+            decoded = try? await generator.image(at: .zero).image
+        } else if let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) {
+            decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 360,
                 kCGImageSourceShouldCacheImmediately: true
-              ] as CFDictionary), !Task.isCancelled,
-              PhotoFingerprint.read(url) == fingerprint else { return nil }
+              ] as CFDictionary)
+        } else { decoded = nil }
+        guard let image = decoded, !Task.isCancelled, PhotoFingerprint.read(url) == fingerprint else { return nil }
         remember(image, url: url, fingerprint: fingerprint)
         let data = NSMutableData()
         let alpha = [.first, .last, .premultipliedFirst, .premultipliedLast].contains(image.alphaInfo)

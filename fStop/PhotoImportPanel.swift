@@ -69,10 +69,10 @@ struct PhotoImportPanel: View {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
             } else if isCopying {
-                ProgressView("Importing photos…")
+                ProgressView("Importing photos and videos…")
             } else if let photos {
                 if photos.isEmpty {
-                    Text("No supported photos were found in this folder.").foregroundStyle(.secondary)
+                    Text("No supported photos or videos were found in this folder.").foregroundStyle(.secondary)
                     Button("Choose Another Source") { dismiss() }.keyboardShortcut(.cancelAction)
                 } else {
                     reviewOptions(total: photos.count)
@@ -106,7 +106,7 @@ struct PhotoImportPanel: View {
                 DatePicker(useCaptureDates ? "Fallback date" : "Import date", selection: $manualDate, displayedComponents: .date)
                 if useCaptureDates {
                     Text(missingDates == 1 ? "One photo has no capture date and will use this date." :
-                        "\(missingDates) photos have no capture date and will use this date.")
+                        "\(missingDates) items have no capture date and will use this date.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -202,10 +202,10 @@ struct PhotoImportPreview: View {
 
     var body: some View {
         if isScanning {
-            ProgressView("Finding photos…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView("Finding photos and videos…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if urls.isEmpty {
-            ContentUnavailableView("No Photos Selected", systemImage: "photo.on.rectangle.angled",
-                                   description: Text("Choose a folder in the Import panel to review its photos here."))
+            ContentUnavailableView("No Media Selected", systemImage: "photo.on.rectangle.angled",
+                                   description: Text("Choose a folder in the Import panel to review its photos and videos here."))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
@@ -241,7 +241,7 @@ private struct ImportPreviewTile: View {
                 if let image {
                     Image(decorative: image, scale: 1).resizable().scaledToFit().padding(6)
                 } else if finished {
-                    Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+                    Image(systemName: PhotoScanner.isVideo(url) ? "film" : "photo.badge.exclamationmark").foregroundStyle(.secondary)
                 } else {
                     ProgressView().controlSize(.small)
                 }

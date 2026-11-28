@@ -106,9 +106,9 @@ actor NotesStore {
 }
 
 enum PhotoFormatFilter: String, Codable, CaseIterable, Identifiable, Sendable {
-    case all, raw, jpeg, heic, tiff, png, other
+    case all, raw, jpeg, heic, tiff, png, video, other
     nonisolated var id: String { rawValue }
-    nonisolated var title: String { rawValue == "all" ? "All Formats" : rawValue.uppercased() }
+    nonisolated var title: String { self == .all ? "All Formats" : self == .video ? "Video" : rawValue.uppercased() }
     nonisolated func matches(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         let raw = ["nef", "nrw", "dng", "arw", "cr2", "cr3", "raf", "orf", "rw2", "pef", "srw"]
@@ -119,7 +119,8 @@ enum PhotoFormatFilter: String, Codable, CaseIterable, Identifiable, Sendable {
         case .heic: return ["heic", "heif", "hif"].contains(ext)
         case .tiff: return ["tif", "tiff"].contains(ext)
         case .png: return ext == "png"
-        case .other: return !raw.contains(ext) && !["jpg", "jpeg", "heic", "heif", "hif", "tif", "tiff", "png"].contains(ext)
+        case .video: return PhotoScanner.isVideo(url)
+        case .other: return !PhotoScanner.isVideo(url) && !raw.contains(ext) && !["jpg", "jpeg", "heic", "heif", "hif", "tif", "tiff", "png"].contains(ext)
         }
     }
 }

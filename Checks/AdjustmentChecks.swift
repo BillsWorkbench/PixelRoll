@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreImage
 
 @MainActor enum AdjustmentChecks {
     static func run(base: URL, imageData: Data) async throws {
@@ -80,6 +81,46 @@ import CoreGraphics
 
         let renderer = DevelopRenderer()
         let original = await renderer.render(photo: PhotoFile(url: first), root: root, fullSize: false)!
+        undo.beginUndoGrouping()
+        model.rotatePhotoClockwise(firstID)
+        undo.endUndoGrouping()
+        let rotatedCrop = model.draft(for: firstID).adjustments
+        precondition(rotatedCrop.clockwiseTurns == 1 && rotatedCrop.crop.width == adjustments.crop.height)
+        precondition(rotatedCrop.crop.height == adjustments.crop.width && rotatedCrop.exposure == adjustments.exposure)
+        undo.undo()
+        precondition(model.draft(for: firstID).adjustments == adjustments)
+
+        var quarterTurn = PhotoAdjustments()
+        quarterTurn.clockwiseTurns = 1
+        let rotated = await renderer.render(photo: PhotoFile(url: first), root: root, fullSize: false, adjustments: quarterTurn)!
+        precondition(rotated.image.width == original.image.height && rotated.image.height == original.image.width)
+        precondition(try! JSONDecoder().decode(PhotoAdjustments.self, from: JSONEncoder().encode(quarterTurn)) == quarterTurn)
+        print("PASS: Library rotation swaps dimensions, retains crop and exposure, supports undo and round-trips through JSON")
+
+        var redEye = PhotoAdjustments()
+        redEye.redEyeSpots = [RedEyeSpot(x: 0.5, y: 0.5, radius: 0.075)]
+        let red = CIImage(color: CIColor(red: 1, green: 0.2, blue: 0.2)).cropped(to: CGRect(x: 0, y: 0, width: 32, height: 32))
+        let corrected = DevelopRenderer.adjust(red, settings: redEye, raw: false)
+        let context = CIContext()
+        var pupil = [UInt8](repeating: 0, count: 4)
+        var outside = pupil
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        context.render(corrected, toBitmap: &pupil, rowBytes: 4, bounds: CGRect(x: 16, y: 16, width: 1, height: 1), format: .RGBA8, colorSpace: colorSpace)
+        context.render(corrected, toBitmap: &outside, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: colorSpace)
+        precondition(abs(Int(pupil[0]) - Int(pupil[1])) < 10 && outside[0] > outside[1] + 100)
+        redEye.redEyeSpots[0].darkening = 0.8
+        let darkened = DevelopRenderer.adjust(red, settings: redEye, raw: false)
+        var darkPupil = [UInt8](repeating: 0, count: 4)
+        var darkOutside = darkPupil
+        context.render(darkened, toBitmap: &darkPupil, rowBytes: 4, bounds: CGRect(x: 16, y: 16, width: 1, height: 1), format: .RGBA8, colorSpace: colorSpace)
+        context.render(darkened, toBitmap: &darkOutside, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: colorSpace)
+        precondition(darkPupil[1] < pupil[1] && darkOutside == outside)
+        let oldSpot = try JSONDecoder().decode(RedEyeSpot.self, from: Data(#"{"x":0.5,"y":0.5,"radius":0.02}"#.utf8))
+        precondition(oldSpot.valid && oldSpot.darkening == nil)
+        let redEyeRoundTrip = try JSONDecoder().decode(PhotoAdjustments.self, from: JSONEncoder().encode(redEye))
+        precondition(redEyeRoundTrip == redEye)
+        print("PASS: red-eye correction neutralizes selected pixels, preserves outside pixels, and round-trips")
+
         let changed = await renderer.render(photo: PhotoFile(url: first), root: root, fullSize: false, adjustments: adjustments)!
         precondition(original.histogram != changed.histogram && original.image.width > changed.image.width)
         for key in [\PhotoAdjustments.exposure, \.contrast, \.highlights, \.shadows, \.whites, \.blacks, \.temperature, \.tint] {

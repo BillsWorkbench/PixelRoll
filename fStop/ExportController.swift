@@ -14,11 +14,34 @@ import Combine
     @Published var message: String?
     @Published var failures: [String] = []
     @Published var destination: URL?
+    @Published private(set) var photosBusy = false
+    @Published private(set) var photosResult: PhotosLibrarySender.Result?
     private var task: Task<Void, Never>?
+
+    func sendToPhotos(library: LibraryModel, choice: PhotosLibrarySender.Copy) {
+        guard !photosBusy, !busy, !library.libraryUnavailable, let root = library.root else { return }
+        let photos = library.selectedPhotos.filter { !$0.isVideo }
+        guard !photos.isEmpty else { return }
+        if choice == .edited && photos.contains(where: { library.noteErrors[$0.id] != nil }) {
+            photosResult = .init(added: 0, errors: ["Resolve the selected photos’ sidecar errors in Library before sending edited copies."])
+            return
+        }
+        let scoped = root.startAccessingSecurityScopedResource()
+        let items = photos.map { ExportPhoto(photo: $0, notes: library.draft(for: $0.id)) }
+        photosBusy = true
+        photosResult = nil
+        Task {
+            defer {
+                photosBusy = false
+                if scoped { root.stopAccessingSecurityScopedResource() }
+            }
+            photosResult = await PhotosLibrarySender().send(items, root: root, copy: choice)
+        }
+    }
 
     func chooseDestination(library: LibraryModel) {
         guard !busy, options.valid, let root = library.root, !library.libraryUnavailable else { return }
-        let selected = library.photos.filter { library.selection.ids.contains($0.id) }
+        let selected = library.selectedPhotos.filter { !$0.isVideo }
         guard !selected.contains(where: { library.noteErrors[$0.id] != nil }) else {
             message = "Resolve the selected photos’ sidecar errors in Library before exporting."; return
         }

@@ -19,7 +19,7 @@ struct CropControls: View {
             if !editing {
                 HStack {
                     Button(values.hasGeometry ? "Edit Crop" : "Crop Photo", systemImage: "crop") {
-                        settings.before = false; settings.pickingGray = false; settings.cropDraft = values
+                        settings.before = false; settings.pickingGray = false; settings.correctingRedEye = false; settings.cropDraft = values
                     }
                     Spacer()
                     Button("Reset Crop") {

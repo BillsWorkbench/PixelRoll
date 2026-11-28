@@ -35,7 +35,7 @@ struct PhotoNotesEditor: View {
                             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
                         update { $0.keywords = words }
                     }
-                Text("Caption").font(.caption).foregroundStyle(.secondary)
+                Text(photo.isVideo ? "Notes" : "Caption").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $caption).font(.callout).frame(minHeight: 65, maxHeight: 120)
                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(.quaternary))
                     .accessibilityLabel("fStop Caption")

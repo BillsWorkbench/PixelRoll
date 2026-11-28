@@ -19,7 +19,7 @@ struct PhotoInfoPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Photo Information").font(.headline).padding()
+            Text(photo?.isVideo == true ? "Video Information" : "Photo Information").font(.headline).padding()
             Divider()
             if library.selection.ids.count > 1 {
                 BatchNotesEditor(library: library)

@@ -5,6 +5,11 @@ import Combine
     @Published var presets: [DevelopPreset] = []
     @Published var interacting = false
     @Published var pickingGray = false
+    @Published var correctingRedEye = false {
+        didSet { if !correctingRedEye { redEyeDraft = nil } }
+    }
+    @Published var redEyeDraft: RedEyeSpot?
+    @Published var redEyeRadius = 0.015
     @Published var before = false
     @Published var cropDraft: PhotoCrop?
     @Published var presetPhoto: URL?

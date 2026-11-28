@@ -2,6 +2,64 @@ import CoreImage
 
 // Kernels are compiled once; all effects retain the input's bounds and alpha.
 nonisolated enum DevelopEffects {
+    private static let pupilCorrection = CIColorKernel(source: """
+        kernel vec4 fStopCorrectPupil(__sample pixel, vec2 center, float radius, float darkening) {
+            vec4 color = unpremultiply(pixel);
+            float nearby = 1.0 - smoothstep(radius * 0.55, radius, distance(destCoord(), center));
+            float neutral = max(color.g, color.b);
+            float redness = smoothstep(0.04, 0.18, color.r - neutral);
+            float mask = nearby * redness;
+            color.r = mix(color.r, neutral, mask);
+            color.rgb *= 1.0 - darkening * mask * 0.85;
+            return premultiply(color);
+        }
+        """)!
+
+    static func removeRedEye(_ input: CIImage, spots: [RedEyeSpot]) -> CIImage {
+        let extent = input.extent
+        return spots.reduce(input) { image, spot in
+            let center = CIVector(x: extent.minX + spot.x * extent.width, y: extent.minY + spot.y * extent.height)
+            return pupilCorrection.apply(extent: extent, arguments: [image, center, spot.radius * min(extent.width, extent.height), spot.darkening ?? 0]) ?? image
+        }
+    }
+
+    private static let protectNoiseEdges = CIColorKernel(source: """
+        kernel vec4 fStopProtectNoiseEdges(__sample original, __sample filtered, __sample guide) {
+            vec4 source = unpremultiply(original);
+            vec4 denoised = unpremultiply(filtered);
+            vec3 weights = vec3(0.2126, 0.7152, 0.0722);
+            float edge = abs(dot(source.rgb - unpremultiply(guide).rgb, weights));
+            float keepDetail = smoothstep(0.02, 0.075, edge);
+            return premultiply(vec4(mix(denoised.rgb, source.rgb, keepDetail), source.a));
+        }
+        """)
+
+    static func reduceNoise(_ input: CIImage, luminance: Double, color: Double) -> CIImage {
+        guard luminance > 0 || color > 0 else { return input }
+        let extent = input.extent
+        let scale = max(1, min(3, max(extent.width, extent.height) / 2560))
+        let radius = max(1.5, color / 100 * 3) * scale
+        let guide = input.clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: ["inputRadius": radius])
+            .cropped(to: extent)
+        var filtered = input
+        if color > 0 {
+            let chroma = guide.applyingFilter("CIColorBlendMode", parameters: [kCIInputBackgroundImageKey: input])
+            let amount = min(1, color / 100 * 1.25)
+            let mask = CIImage(color: CIColor(red: amount, green: amount, blue: amount)).cropped(to: extent)
+            filtered = chroma.applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: input, kCIInputMaskImageKey: mask
+            ])
+        }
+        if luminance > 0 {
+            let smooth = filtered.clampedToExtent().applyingFilter("CINoiseReduction", parameters: [
+                "inputNoiseLevel": luminance / 100 * 0.1, "inputSharpness": 0
+            ]).cropped(to: extent)
+            filtered = smooth.applyingFilter("CILuminosityBlendMode", parameters: [kCIInputBackgroundImageKey: filtered])
+        }
+        return protectNoiseEdges?.apply(extent: extent, arguments: [input, filtered, guide]) ?? filtered
+    }
+
     private static let haze = CIColorKernel(source: """
         kernel vec4 fStopHaze(__sample image, __sample dark, float amount) {
             vec4 p = unpremultiply(image);

@@ -2,13 +2,16 @@ import SwiftUI
 
 struct FolderSidebar: View {
     @ObservedObject var library: LibraryModel
+    var focused: FocusState<Bool>.Binding
+
+    private var rows: [VisibleFolder] { library.folderTree?.visibleRows(expanded: library.expandedFolders) ?? [] }
 
     var body: some View {
         ScrollViewReader { scroll in
             List {
                 Section("Folders") {
-                    if let tree = library.folderTree {
-                        ForEach(tree.visibleRows(expanded: library.expandedFolders)) { row in
+                    if library.folderTree != nil {
+                        ForEach(rows) { row in
                             folderRow(row)
                         }
                     } else if library.isScanning {
@@ -19,6 +22,13 @@ struct FolderSidebar: View {
                 }
             }
             .listStyle(.sidebar)
+            .focusable()
+            .focused(focused)
+            .onKeyPress(.upArrow) { move(-1) }
+            .onKeyPress(.downArrow) { move(1) }
+            .onChange(of: library.selectedFolder) { _, folder in
+                if let folder { scroll.scrollTo(folder) }
+            }
             .disabled(library.isScanning)
             .onChange(of: library.highlightedFolder) { _, folder in
                 if let folder { scroll.scrollTo(folder) }
@@ -28,6 +38,17 @@ struct FolderSidebar: View {
             }
         }
         .navigationSplitViewColumnWidth(min: 180, ideal: 250, max: 380)
+    }
+
+    private func move(_ offset: Int) -> KeyPress.Result {
+        let visible = rows
+        guard !library.isScanning, !visible.isEmpty else { return .ignored }
+        let current = visible.firstIndex { $0.folder.url.path == library.selectedFolder?.path }
+        let next = current.map { $0 + offset } ?? (offset > 0 ? 0 : visible.count - 1)
+        if visible.indices.contains(next) {
+            library.selectFolder(visible[next].folder.url)
+        }
+        return .handled
     }
 
     private func folderRow(_ row: VisibleFolder) -> some View {
@@ -52,6 +73,7 @@ struct FolderSidebar: View {
                 Color.clear.frame(width: 14, height: 24)
             }
             Button {
+                focused.wrappedValue = true
                 library.selectFolder(folder.url)
             } label: {
                 HStack(spacing: 6) {

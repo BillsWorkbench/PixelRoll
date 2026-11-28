@@ -59,6 +59,11 @@ import UniformTypeIdentifiers
             let mean = values.reduce(0,+)/Double(values.count)
             return values.map { pow($0-mean,2) }.reduce(0,+)/Double(values.count)
         }
+        func edgeContrast(_ data: [UInt8]) -> Double {
+            let left = (8..<(size - 8)).reduce(0) { $0 + Int(data[($1 * size + size / 2 - 1) * 4 + 1]) }
+            let right = (8..<(size - 8)).reduce(0) { $0 + Int(data[($1 * size + size / 2) * 4 + 1]) }
+            return Double(right - left) / Double(size - 16)
+        }
         let baseline = pixels(neutral.image)
         for key in [\PhotoAdjustments.sharpening, \.luminanceNoise, \.colorNoise] {
             var setting = PhotoAdjustments(); setting[keyPath: key] = 100
@@ -66,6 +71,9 @@ import UniformTypeIdentifiers
             let changed = pixels(result.image)
             precondition(changed != baseline, "Every detail control must affect pixels")
             precondition(result.image.width == size && result.image.height == size)
+            if key != \.sharpening {
+                precondition(edgeContrast(changed) >= edgeContrast(baseline) * 0.8, "Noise reduction should retain edge contrast")
+            }
             if key == \.colorNoise { precondition(noise(changed, color: true) < noise(baseline, color: true)*0.6) }
             if key == \.luminanceNoise { precondition(noise(changed, color: false) < noise(baseline, color: false)*0.9) }
         }

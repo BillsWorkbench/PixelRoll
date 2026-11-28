@@ -2,8 +2,62 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
+import AVFoundation
 
 enum ImportChecks {
+    @MainActor private static func checkVideo(base: URL) async throws {
+        let folder = base.resolvingSymlinksInPath().appendingPathComponent("Video Check", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let url = folder.appendingPathComponent("Sample.mp4")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 32, AVVideoHeightKey: 16
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 32, kCVPixelBufferHeightKey as String: 16
+        ])
+        writer.add(input)
+        precondition(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        var buffer: CVPixelBuffer?
+        precondition(CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer) == kCVReturnSuccess)
+        let frame = buffer!
+        CVPixelBufferLockBaseAddress(frame, [])
+        memset(CVPixelBufferGetBaseAddress(frame), 128, CVPixelBufferGetDataSize(frame))
+        CVPixelBufferUnlockBaseAddress(frame, [])
+        for index in 0..<2 {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !input.isReadyForMoreMediaData && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            precondition(adaptor.append(frame, withPresentationTime: CMTime(value: Int64(index), timescale: 30)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        if let error = writer.error { throw error }
+        let found = PhotoScanner.scan(folder).photos
+        precondition(found.count == 1 && found[0].url.lastPathComponent == url.lastPathComponent && found[0].isVideo, "Unexpected video scan: \(found)")
+        precondition(PhotoScanner.isVideo(folder.appendingPathComponent("Sample.AVI")))
+        let thumbnail = await ThumbnailService.shared.thumbnail(for: url, root: folder)
+        precondition(thumbnail?.width == 32 && thumbnail?.height == 16)
+        let metadata = await MetadataService.shared.read(url, root: folder)
+        precondition(metadata.allFields.contains { $0.id == "video.duration" })
+        let asset = AVURLAsset(url: url)
+        let playable = try await asset.load(.isPlayable)
+        precondition(playable)
+        let saved = try await NotesStore.shared.save(PhotoNotes(rating: 3, caption: "Footage"), photo: url, access: folder, expected: nil)
+        precondition(saved.notes.rating == 3 && PhotoScanner.scan(folder).notes.values.first?.notes.caption == "Footage")
+        let destination = folder.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        let report = await PhotoImporter.shared.copy([ImportPhoto(url: url, captureDay: nil)], into: destination,
+            access: destination, useCaptureDates: false, manualDay: "2025-01-02", event: "", existing: [:], sourceFolder: folder)
+        let copied = try Data(contentsOf: report.firstImportedPhoto!)
+        let original = try Data(contentsOf: url)
+        precondition(copied == original)
+        print("PASS: MP4 discovery, playback compatibility, thumbnail, video metadata, catalog sidecar and byte-identical import")
+    }
+
     @MainActor static func run(base: URL, image: CGImage) async throws {
         let files = FileManager.default
         let workspace = base.appendingPathComponent("fStop Import")
@@ -29,6 +83,7 @@ enum ImportChecks {
         CGImageDestinationAddImage(pngWriter, image, nil)
         precondition(CGImageDestinationFinalize(pngWriter))
         let png = try Data(contentsOf: undated)
+        try await checkVideo(base: base)
         let importer = PhotoImporter.shared
         try FileManager.default.createSymbolicLink(at: sources.appendingPathComponent("Linked.png"), withDestinationURL: undated)
         try png.write(to: sources.appendingPathComponent(".Hidden.png"))

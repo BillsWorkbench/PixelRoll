@@ -788,15 +788,15 @@ extension LibraryModel {
         guard name != folder.lastPathComponent else { return }
         let parent = folder.deletingLastPathComponent()
         if let access = writeAccessURL, SessionPaths.relative(parent, to: access) != nil {
-            do { try renameFolder(folder, to: name, parentAccess: access) }
+            do { try renameFolder(folder, to: name, parentAccess: access, selectRenamed: true) }
             catch { operationError = error.localizedDescription }
         } else if let access = renameAccessURL, SessionPaths.relative(parent, to: access) != nil {
-            do { try renameFolder(folder, to: name, parentAccess: access) }
+            do { try renameFolder(folder, to: name, parentAccess: access, selectRenamed: true) }
             catch { operationError = error.localizedDescription }
         } else if let root, SessionPaths.relative(parent, to: root) != nil {
             ensureWriteAccess { [weak self] allowed in
                 guard allowed, let self, let access = self.writeAccessURL else { return }
-                do { try self.renameFolder(folder, to: name, parentAccess: access) }
+                do { try self.renameFolder(folder, to: name, parentAccess: access, selectRenamed: true) }
                 catch { self.operationError = error.localizedDescription }
             }
         } else {
@@ -815,13 +815,13 @@ extension LibraryModel {
                     defer { if scoped { access.stopAccessingSecurityScopedResource() } }
                     self.renameBookmark = try access.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
                     self.renameAccessURL = access
-                    try self.renameFolder(folder, to: name, parentAccess: access)
+                    try self.renameFolder(folder, to: name, parentAccess: access, selectRenamed: true)
                 } catch { self.operationError = error.localizedDescription }
             }
         }
     }
 
-    func renameFolder(_ folder: URL, to name: String, parentAccess: URL) throws {
+    func renameFolder(_ folder: URL, to name: String, parentAccess: URL, selectRenamed: Bool = false) throws {
         guard let oldRoot = root, savingNoteIDs.isEmpty, !isManagingKeywords,
               SessionPaths.relative(folder.deletingLastPathComponent(), to: parentAccess) != nil else {
             throw FolderRenameError.invalidFolder
@@ -842,9 +842,20 @@ extension LibraryModel {
         undoManager?.removeAllActions()
         savingSuspended = true
         let newRoot = FolderRenamer.rebase(oldRoot, from: folder, to: newFolder)
-        let browsing = FolderRenamer.rebase(oldFolder, from: folder, to: newFolder)
+        let browsing = selectRenamed ? newFolder : FolderRenamer.rebase(oldFolder, from: folder, to: newFolder)
         let selected = oldPhoto.map { FolderRenamer.rebase($0, from: folder, to: newFolder) }
         expandedFolders = Set(expandedFolders.map { FolderRenamer.rebase($0, from: folder, to: newFolder) })
+        if selectRenamed {
+            searchQuery = ""
+            workspace.showingPreview = false
+            var ancestor = newFolder
+            while ancestor.path != newRoot.path {
+                let parent = ancestor.deletingLastPathComponent()
+                guard parent.path != ancestor.path, SessionPaths.relative(parent, to: newRoot) != nil else { break }
+                expandedFolders.insert(parent)
+                ancestor = parent
+            }
+        }
         automaticDraftIDs = Set(automaticDraftIDs.map { FolderRenamer.rebase($0, from: folder, to: newFolder) })
         noteDrafts = Dictionary(uniqueKeysWithValues: noteDrafts.map {
             (FolderRenamer.rebase($0.key, from: folder, to: newFolder), $0.value)
@@ -1019,6 +1030,21 @@ extension LibraryModel {
             return (url, notes)
         })
         applyNoteEdits(edits, action: action)
+    }
+
+    func rotatePhotoClockwise(_ url: URL) {
+        guard !PhotoScanner.isVideo(url) else { return }
+        var adjustments = draft(for: url).adjustments
+        adjustments.clockwiseTurns = (adjustments.clockwiseTurns + 1) % 4
+        let crop = adjustments.crop
+        adjustments.crop.x = max(0, 1 - (crop.y + crop.height))
+        adjustments.crop.y = crop.x
+        adjustments.crop.width = crop.height
+        adjustments.crop.height = crop.width
+        if crop.aspect != .original && crop.aspect != .square && crop.aspect != .free {
+            adjustments.crop.flipped.toggle()
+        }
+        setAdjustments(adjustments, for: [url], action: "Rotate Clockwise")
     }
 
     func rateSelection(_ rating: Int) {

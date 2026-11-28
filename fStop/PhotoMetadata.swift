@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import AVFoundation
 
 struct MetadataField: Identifiable, Sendable {
     let id: String
@@ -22,7 +23,7 @@ struct PhotoMetadata: Sendable {
 actor MetadataService {
     static let shared = MetadataService()
 
-    func read(_ url: URL, root: URL) -> PhotoMetadata {
+    func read(_ url: URL, root: URL) async -> PhotoMetadata {
         let scoped = root.startAccessingSecurityScopedResource()
         defer { if scoped { root.stopAccessingSecurityScopedResource() } }
         var file = [MetadataField(id: "file.name", label: "Filename", value: url.lastPathComponent),
@@ -33,6 +34,20 @@ actor MetadataService {
             for (key, label, date) in [("created", "File Created", values.creationDate), ("modified", "File Modified", values.contentModificationDate)] {
                 if let date { file.append(MetadataField(id: "file." + key, label: label, value: date.formatted(date: .abbreviated, time: .standard))) }
             }
+        }
+        if PhotoScanner.isVideo(url) {
+            let asset = AVURLAsset(url: url)
+            if let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds >= 0 {
+                file.append(MetadataField(id: "video.duration", label: "Duration",
+                                          value: Duration.seconds(duration.seconds).formatted(.time(pattern: .minuteSecond))))
+            }
+            if let tracks = try? await asset.loadTracks(withMediaType: .video), let track = tracks.first,
+               let size = try? await track.load(.naturalSize), let transform = try? await track.load(.preferredTransform) {
+                let dimensions = size.applying(transform)
+                file.append(MetadataField(id: "file.dimensions", label: "Dimensions",
+                                          value: "\(Double(abs(dimensions.width)).formatted(.number.precision(.fractionLength(0)))) × \(Double(abs(dimensions.height)).formatted(.number.precision(.fractionLength(0)))) pixels"))
+            }
+            return PhotoMetadata(sections: [MetadataSection(title: "Video File", fields: file)], allFields: file, notice: nil)
         }
         guard !Task.isCancelled,
               let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),

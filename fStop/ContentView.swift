@@ -23,6 +23,7 @@ struct ContentView: View {
     @State private var editingKeyword = false
     @FocusState private var searchFocused: Bool
     @FocusState private var browserFocused: Bool
+    @FocusState private var folderSidebarFocused: Bool
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: library.thumbnailSize, maximum: library.thumbnailSize + 60), spacing: 20)]
     }
@@ -112,12 +113,12 @@ struct ContentView: View {
                     .padding(14)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-            case .library: FolderSidebar(library: library)
+            case .library: FolderSidebar(library: library, focused: $folderSidebarFocused)
             case .develop: DevelopControls(library: library, rendered: developedImage)
             case .publish: PublishControls(library: library, export: exportController)
             }
         }
-        .frame(minWidth: 300, idealWidth: 330, maxWidth: 400)
+        .frame(minWidth: 300, idealWidth: 330, maxWidth: 400, maxHeight: .infinity, alignment: .top)
         .background(Color("WorkspaceChrome"))
     }
 
@@ -145,7 +146,13 @@ struct ContentView: View {
                 .accessibilityValue(appearance.rawValue)
                 .help("Switch to \(appearance.opposite.rawValue) mode")
 
-                if workspace == .library { libraryTools }
+                if workspace == .library {
+                    libraryTools
+                } else if workspace == .develop || workspace == .publish {
+                    Button { library.revealInFinder() } label: { Label("Reveal in Finder", systemImage: "folder") }
+                        .disabled(selectedPhoto == nil || library.libraryUnavailable)
+                    Button(action: library.chooseFolder) { Label("Open Folder", systemImage: "folder.badge.plus") }
+                }
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
@@ -236,27 +243,31 @@ struct ContentView: View {
             } else if library.isScanning && !library.isRefreshing {
                 VStack(spacing: 16) {
                     ProgressView()
-                    Text("Finding photos in this folder and its subfolders…")
+                    Text("Finding photos and videos in this folder and its subfolders…")
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let root = library.root {
                 if library.photos.isEmpty && library.notesFilter.active {
-                    ContentUnavailableView("No Photos Match These Filters", systemImage: "line.3.horizontal.decrease.circle",
-                                           description: Text("Clear the filters to see the other photos in this folder."))
+                    ContentUnavailableView("No Items Match These Filters", systemImage: "line.3.horizontal.decrease.circle",
+                                           description: Text("Clear the filters to see the other items in this folder."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if library.photos.isEmpty {
                     ContentUnavailableView(
-                        !library.searchQuery.isEmpty ? (library.isSearching ? "Searching Photos…" : "No Matching Photos") : (library.unreadableItems > 0 ? "Folder Couldn’t Be Fully Read" : "No Photos Found"),
+                        !library.searchQuery.isEmpty ? (library.isSearching ? "Searching Library…" : "No Matching Items") : (library.unreadableItems > 0 ? "Folder Couldn’t Be Fully Read" : "No Photos or Videos Found"),
                         systemImage: "photo.on.rectangle.angled",
                         description: Text(library.isSearching ? "Camera and other metadata matches will appear as photos are checked." : !library.searchQuery.isEmpty ? "Try a filename, folder, camera, lens, keyword, or caption. Search includes this folder and its subfolders." : library.unreadableItems > 0
                                           ? "Check folder access permissions and try Refresh."
                                           : "Choose another folder or enable Include Subfolders.")
                     )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     GeometryReader { geometry in
                         let rows = layout == .bento ? bentoRows(width: geometry.size.width) : []
                         ZStack {
-                            if library.workspace.showingPreview, let photo = selectedPhoto {
+                            if library.workspace.showingPreview, let photo = selectedPhoto, photo.isVideo {
+                                VideoPreview(photo: photo, root: root).id(photo.id)
+                            } else if library.workspace.showingPreview, let photo = selectedPhoto {
                                 PhotoPreview(photo: photo, root: root, adjustments: library.draft(for: photo.id).adjustments)
                                     .contextMenu {
                                 Button("Select All") { library.selection.selectAll(in: library.photos) }
@@ -296,7 +307,11 @@ struct ContentView: View {
                             }
                             return .ignored
                         }
-                        .onKeyPress(.space) { library.workspace.showingPreview.toggle(); return .handled }
+                        .onKeyPress(.space) {
+                            if library.workspace.showingPreview && selectedPhoto?.isVideo == true { return .ignored }
+                            library.workspace.showingPreview.toggle()
+                            return .handled
+                        }
                         .onKeyPress(.return) { library.workspace.showingPreview = true; return .handled }
                         .onKeyPress(.escape) {
                             guard library.workspace.showingPreview else { return .ignored }
@@ -309,13 +324,14 @@ struct ContentView: View {
                         if let photo = selectedPhoto {
                             Text(photo.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
                             Spacer()
-                            Text(library.selection.ids.count > 1 ? "\(library.selection.ids.count) selected · \(library.photos.count) photos" : "\(selectedIndex + 1) of \(library.photos.count)")
+                            Text(library.selection.ids.count > 1 ? "\(library.selection.ids.count) selected · \(library.photos.count) items" : "\(selectedIndex + 1) of \(library.photos.count)")
                         }
                         if !library.currentPendingIDs.isEmpty {
                             Button("\(library.currentPendingIDs.count) unsaved") { showingPendingSaves = true }
                                 .buttonStyle(.link).help("Review unsaved changes across this library")
                         }
-                        Text(library.workspace.showingPreview ? "Double-click, Space or Esc: library · ← →: browse" : "0–5: rate · X: reject · Space: preview")
+                        let previewHint = selectedPhoto?.isVideo == true ? "Esc: library · Use player controls to play or seek" : "Double-click, Space or Esc: library · ← →: browse"
+                        Text(library.workspace.showingPreview ? previewHint : "0–5: rate · X: reject · Space: preview")
                             .foregroundStyle(.secondary)
                     }
                     .font(.caption)
@@ -344,10 +360,10 @@ struct ContentView: View {
                     .font(.caption).foregroundStyle(.secondary).padding(10)
             }
         }
-        .frame(minWidth: 700, minHeight: 460)
+        .frame(minWidth: 700, maxWidth: .infinity, minHeight: 460, maxHeight: .infinity, alignment: .top)
         .onChange(of: library.photos) { old, photos in
             if photos.isEmpty { library.workspace.showingPreview = false }
-            else if old.isEmpty && !searchFocused && !editingKeyword { browserFocused = true }
+            else if old.isEmpty && !searchFocused && !editingKeyword && !folderSidebarFocused { browserFocused = true }
         }
     }
 
@@ -368,7 +384,7 @@ struct ContentView: View {
             } label: {
                 Label(library.workspace.showingPreview ? "Show Library" : "Show Preview", systemImage: library.workspace.showingPreview ? "square.grid.2x2" : "photo")
             }
-            .help(library.workspace.showingPreview ? "Return to the library layout (Space or Escape)" : "Show selected photo (Space)")
+            .help(library.workspace.showingPreview ? "Return to the library layout (Escape)" : "Preview selected item (Space)")
             Button { move(-1); browserFocused = true } label: {
                 Label("Previous Photo", systemImage: "chevron.left")
             }
@@ -500,8 +516,10 @@ struct ContentView: View {
 
     private func bentoRows(width: Double) -> [BentoRow] {
         let ratios = library.photos.map { photo in
-            let crop = library.draft(for: photo.id).adjustments.crop
-            return (aspectRatios[photo.id] ?? 1.5) * crop.width / crop.height
+            let adjustments = library.draft(for: photo.id).adjustments
+            let sourceRatio = aspectRatios[photo.id] ?? 1.5
+            let ratio = adjustments.clockwiseTurns.isMultiple(of: 2) ? sourceRatio : 1 / sourceRatio
+            return ratio * adjustments.crop.width / adjustments.crop.height
         }
         return BentoRow.pack(ratios, width: width - 16, targetHeight: library.thumbnailSize * 0.76)
     }
@@ -532,7 +550,7 @@ struct ContentView: View {
                                 ForEach(row.photos, id: \.self) { index in
                                     libraryTile(library.photos[index], root: root, height: row.height,
                                                 bentoWidth: row.widths[index - row.photos.lowerBound],
-                                                stackedFooter: row.widths.contains { $0 < 146 })
+                                                stackedFooter: row.widths.contains { $0 < 162 })
                                 }
                             }
                             .id(library.photos[row.id].id)
@@ -627,18 +645,7 @@ private struct PhotoGridItem: View, Equatable {
         if let bentoWidth {
             VStack(spacing: 3) {
                 clickablePhoto
-                let footer = stackedFooter ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(spacing: 3))
-                footer {
-                    Text(photo.url.lastPathComponent)
-                        .font(.caption)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .help(photo.url.lastPathComponent)
-                    ratingStars
-                        .frame(maxWidth: stackedFooter ? .infinity : nil, alignment: .trailing)
-                }
-                .frame(minHeight: 19)
+                footer(stacked: stackedFooter)
             }
             .padding(BentoRow.frame)
             .frame(width: bentoWidth)
@@ -648,8 +655,26 @@ private struct PhotoGridItem: View, Equatable {
                     .allowsHitTesting(false)
             }
         } else {
-            clickablePhoto
+            VStack(spacing: 3) {
+                clickablePhoto
+                footer(stacked: true)
+            }
         }
+    }
+
+    private func footer(stacked: Bool) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(spacing: 3))
+        return layout {
+            Text(photo.url.lastPathComponent)
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(photo.url.lastPathComponent)
+            ratingStars
+                .frame(maxWidth: stacked ? .infinity : nil, alignment: .trailing)
+        }
+        .frame(minHeight: 19)
     }
 
     private var ratingStars: some View {
@@ -659,6 +684,16 @@ private struct PhotoGridItem: View, Equatable {
                     .foregroundStyle(.red)
                     .accessibilityLabel("Rejected")
             }
+            Button {
+                library.rotatePhotoClockwise(photo.id)
+            } label: {
+                Image(systemName: "rotate.right")
+                    .frame(width: 15, height: 16)
+            }
+            .buttonStyle(.plain)
+            .disabled(photo.isVideo)
+            .help("Rotate 90° clockwise")
+            .accessibilityLabel("Rotate \(photo.url.lastPathComponent) clockwise")
             ForEach(1...5, id: \.self) { value in
                 Button {
                     library.ratePhotos([photo.id], rating: notes.rating == value && !notes.isRejected ? 0 : value)
@@ -677,7 +712,7 @@ private struct PhotoGridItem: View, Equatable {
     }
 
     private var clickablePhoto: some View {
-        PhotoCell(photo: photo, root: root, selected: selected, height: height, bento: bentoWidth != nil, notes: notes, cacheEpoch: cacheEpoch)
+        PhotoCell(photo: photo, root: root, selected: selected, height: height, bento: bentoWidth != nil, showsGridDetails: false, notes: notes, cacheEpoch: cacheEpoch)
             .contentShape(Rectangle())
             .overlay {
                 PhotoClickTarget { modifiers, count in
@@ -703,6 +738,7 @@ struct PhotoCell: View {
     let selected: Bool
     let height: Double
     var bento = false
+    var showsGridDetails = true
     let notes: PhotoNotes
     let cacheEpoch: Int
     @State private var renderedEpoch = -1
@@ -753,10 +789,20 @@ struct PhotoCell: View {
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 }
             } else if finished {
-                Image(systemName: "photo.badge.exclamationmark")
+                Image(systemName: photo.isVideo ? "film" : "photo.badge.exclamationmark")
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if photo.isVideo {
+                Image(systemName: "play.fill")
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .padding(5)
+                    .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 4))
+                    .padding(5)
             }
         }
         .frame(height: height)
@@ -768,24 +814,26 @@ struct PhotoCell: View {
             thumbnailArea
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 3) {
-                    if notes.rating > 0 {
+                    if showsGridDetails && notes.rating > 0 {
                         ForEach(0..<notes.rating, id: \.self) { _ in
                             Image(systemName: "star.fill").foregroundStyle(Color("BrandOrange"))
                         }
                     }
-                    if notes.isRejected { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
+                    if showsGridDetails && notes.isRejected { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
                 }
                 .font(.system(size: 10, weight: .semibold))
                 .padding(.horizontal, 5).frame(height: 20)
                 .background(Color(white: 0.16).opacity(0.96), in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.65), lineWidth: 0.75))
                 .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
-                .opacity(notes.rating > 0 || notes.isRejected ? 1 : 0)
+                .opacity(showsGridDetails && (notes.rating > 0 || notes.isRejected) ? 1 : 0)
                 .padding(6)
                 .allowsHitTesting(false)
             }
-            Text(photo.url.lastPathComponent)
-                .font(.caption).lineLimit(1).truncationMode(.middle)
+            if showsGridDetails {
+                Text(photo.url.lastPathComponent)
+                    .font(.caption).lineLimit(1).truncationMode(.middle)
+            }
         }
         .padding(6)
         .background(selected ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 10))

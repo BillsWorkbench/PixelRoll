@@ -3,8 +3,9 @@ import SwiftUI
 struct PublishControls: View {
     @ObservedObject var library: LibraryModel
     @ObservedObject var export: ExportController
+    @State private var photosChoice = PhotosLibrarySender.Copy.edited
     @EnvironmentObject private var develop: DevelopSettings
-    private var selectedCount: Int { library.photos.filter { library.selection.ids.contains($0.id) }.count }
+    private var selectedCount: Int { library.selectedPhotos.filter { !$0.isVideo }.count }
     private var sizeChoice: Binding<Int> {
         Binding(get: { [0,2048,4096].contains(export.options.longestEdge) ? export.options.longestEdge : -1 }, set: { value in
             export.options.longestEdge = value == -1 ? 3000 : value
@@ -82,6 +83,29 @@ struct PublishControls: View {
                     DisclosureGroup("\(export.failures.count) Export Errors") {
                         ForEach(Array(export.failures.enumerated()), id: \.offset) { _, failure in
                             Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                        }
+                    }
+                }
+                Divider()
+                Text("Apple Photos").font(.subheadline.bold())
+                Picker("Send", selection: $photosChoice) {
+                    Text("Copies with fStop Edits").tag(PhotosLibrarySender.Copy.edited)
+                    Text("Originals").tag(PhotosLibrarySender.Copy.original)
+                }.disabled(export.photosBusy)
+                if photosChoice == .edited {
+                    Text(PhotosLibrarySender.editedFormat == .heif ? "Full-size HEIC copies" : "Full-size JPEG copies")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Send to Apple Photos", systemImage: "photo.on.rectangle") { export.sendToPhotos(library: library, choice: photosChoice) }
+                    .disabled(export.photosBusy || export.busy || selectedCount == 0 || library.libraryUnavailable)
+                if export.photosBusy { ProgressView("Adding photos…").controlSize(.small) }
+                if let photosResult = export.photosResult {
+                    Text(photosResult.summary).font(.callout)
+                    if !photosResult.errors.isEmpty {
+                        DisclosureGroup("Details") {
+                            ForEach(Array(photosResult.errors.enumerated()), id: \.offset) { _, error in
+                                Text(error).font(.caption).textSelection(.enabled)
+                            }
                         }
                     }
                 }

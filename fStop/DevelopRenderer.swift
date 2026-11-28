@@ -123,6 +123,7 @@ actor DevelopRenderer {
             } else { curveHistogram = Self.histogram(final, includeLuminance: true) }
         }
         guard !Task.isCancelled else { return nil }
+        if !adjustments.clockwiseTurns.isMultiple(of: 2) { sourceAspect = 1 / sourceAspect }
         let result = DevelopImage(image: final, status: status, fullResolution: native,
                                   histogram: includeHistogram ? Self.histogram(final) : [], curveHistogram: curveHistogram, sourceAspect: sourceAspect, lensProfileSupported: rawAdjusted && lensSupported, lensProfileEnabled: rawAdjusted && lensEnabled)
         lastKey = key; lastImage = result
@@ -130,7 +131,7 @@ actor DevelopRenderer {
     }
 
     nonisolated static func adjust(_ input: CIImage, settings s: PhotoAdjustments, raw: Bool) -> CIImage {
-        var image = input
+        var image = DevelopEffects.removeRedEye(input, spots: s.redEyeSpots)
         if !raw && s.whiteBalance == .custom {
             image = image.applyingFilter("CITemperatureAndTint", parameters: ["inputNeutral": CIVector(x: s.temperature, y: s.tint), "inputTargetNeutral": CIVector(x: 6500, y: 0)])
         }
@@ -158,20 +159,15 @@ actor DevelopRenderer {
         if !s.curves.isIdentity {
             image = image.applyingFilter("CIColorCurves", parameters: ["inputCurvesData": s.curves.lookupData(), "inputCurvesDomain": CIVector(x: 0, y: 1), "inputColorSpace": CGColorSpace(name: CGColorSpace.sRGB)!])
         }
-        // Separate luminance and chroma treatments work for RAW and ordinary images alike.
-        // Clamp during neighborhood filtering, then crop to avoid dark borders.
-        if s.colorNoise > 0 {
-            let smooth = image.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: ["inputRadius": s.colorNoise / 100 * 3]).cropped(to: input.extent)
-            image = smooth.applyingFilter("CIColorBlendMode", parameters: [kCIInputBackgroundImageKey: image])
-        }
-        if s.luminanceNoise > 0 {
-            let smooth = image.clampedToExtent().applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": s.luminanceNoise / 100 * 0.1, "inputSharpness": 0]).cropped(to: input.extent)
-            image = smooth.applyingFilter("CILuminosityBlendMode", parameters: [kCIInputBackgroundImageKey: image])
-        }
+        image = DevelopEffects.reduceNoise(image, luminance: s.luminanceNoise, color: s.colorNoise)
         if s.sharpening > 0 {
             image = image.clampedToExtent().applyingFilter("CISharpenLuminance", parameters: ["inputSharpness": s.sharpening / 100]).cropped(to: input.extent)
         }
         image = DevelopEffects.lens(image, settings: s)
+        if s.clockwiseTurns != 0 {
+            let orientations: [CGImagePropertyOrientation] = [.up, .right, .down, .left]
+            image = image.oriented(orientations[s.clockwiseTurns])
+        }
         if s.crop.hasGeometry { image = geometry(image, crop: s.crop) }
         return image
     }
