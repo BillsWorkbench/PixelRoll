@@ -58,6 +58,49 @@ enum ImportChecks {
         print("PASS: MP4 discovery, playback compatibility, thumbnail, video metadata, catalog sidecar and byte-identical import")
     }
 
+    @MainActor private static func checkFolderMerge(base: URL) async throws {
+        let files = FileManager.default
+        let root = base.resolvingSymlinksInPath().appendingPathComponent("Merge Check", isDirectory: true)
+        let source = root.appendingPathComponent("Source", isDirectory: true)
+        let destination = root.appendingPathComponent("Destination", isDirectory: true)
+        let nested = source.appendingPathComponent("Nested", isDirectory: true)
+        for folder in [nested, destination.appendingPathComponent("Nested", isDirectory: true)] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let album = destination.appendingPathComponent("Frame.jpg")
+        let incoming = source.appendingPathComponent("Frame.jpg")
+        let bytes = Data("copied photo test fixture".utf8)
+        try Data("existing".utf8).write(to: album)
+        try bytes.write(to: incoming)
+        let note = PhotoNotes(rating: 4, caption: "Keep with the incoming photo")
+        _ = try await NotesStore.shared.save(note, photo: incoming, access: root, expected: nil)
+        let orphan = destination.appendingPathComponent("Frame (2).jpg.fstop")
+        try Data("orphan".utf8).write(to: orphan)
+        try bytes.write(to: nested.appendingPathComponent(".hidden"))
+        try bytes.write(to: destination.appendingPathComponent("Nested/Existing.txt"))
+        try files.createSymbolicLink(at: source.appendingPathComponent("A Link"), withDestinationURL: root.appendingPathComponent("Missing"))
+        precondition(!FolderMerger.canMerge(source: source, into: nested, library: root))
+
+        let merged = try FolderMerger.merge(source: source, into: destination, library: root, access: root)
+        precondition(merged == 4 && !files.fileExists(atPath: source.path))
+        let numbered = destination.appendingPathComponent("Frame (3).jpg")
+        let numberedBytes = try Data(contentsOf: numbered)
+        let existingBytes = try Data(contentsOf: album)
+        let saved = try NotesStore.read(numbered)
+        precondition(numberedBytes == bytes && existingBytes == Data("existing".utf8) && saved.notes == note)
+        precondition(files.fileExists(atPath: destination.appendingPathComponent("Nested/.hidden").path))
+        precondition(files.fileExists(atPath: destination.appendingPathComponent("Nested/Existing.txt").path))
+        let link = try files.destinationOfSymbolicLink(atPath: destination.appendingPathComponent("A Link").path)
+        precondition(link.hasSuffix("/Missing"))
+
+        let ancestorSource = root.appendingPathComponent("Again", isDirectory: true)
+        try files.createDirectory(at: ancestorSource.appendingPathComponent("Again"), withIntermediateDirectories: true)
+        try bytes.write(to: ancestorSource.appendingPathComponent("Again/File.txt"))
+        let ancestorCount = try FolderMerger.merge(source: ancestorSource, into: root, library: root, access: root)
+        precondition(ancestorCount == 1 && files.fileExists(atPath: root.appendingPathComponent("Again (2)/File.txt").path))
+        print("PASS: folder merge preserves photo-sidecar pairs, collisions, hidden files, nested folders, symlinks, and ancestor destinations")
+    }
+
     @MainActor static func run(base: URL, image: CGImage) async throws {
         let files = FileManager.default
         let workspace = base.appendingPathComponent("fStop Import")
@@ -84,6 +127,7 @@ enum ImportChecks {
         precondition(CGImageDestinationFinalize(pngWriter))
         let png = try Data(contentsOf: undated)
         try await checkVideo(base: base)
+        try await checkFolderMerge(base: base)
         let importer = PhotoImporter.shared
         try FileManager.default.createSymbolicLink(at: sources.appendingPathComponent("Linked.png"), withDestinationURL: undated)
         try png.write(to: sources.appendingPathComponent(".Hidden.png"))

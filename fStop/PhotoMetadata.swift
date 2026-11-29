@@ -152,3 +152,37 @@ actor MetadataService {
         }
     }
 }
+
+
+actor PhotoLocationIndex {
+    static let shared = PhotoLocationIndex()
+    private enum Entry { case found(PhotoCoordinates), missing }
+    private var cache: [PhotoFile: Entry] = [:]
+
+    func locations(for photos: [PhotoFile], root: URL) -> [URL: PhotoCoordinates] {
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        if cache.count > 25_000 { cache.removeAll(keepingCapacity: true) }
+        var result: [URL: PhotoCoordinates] = [:]
+        for photo in photos where !photo.isVideo {
+            guard !Task.isCancelled else { break }
+            let entry = cache[photo] ?? autoreleasepool { Self.read(photo.url).map(Entry.found) ?? .missing }
+            cache[photo] = entry
+            if case .found(let location) = entry { result[photo.id] = location }
+        }
+        return result
+    }
+
+    nonisolated static func read(_ url: URL) -> PhotoCoordinates? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let gps = properties[kCGImagePropertyGPSDictionary] as? [CFString: Any],
+              let latitude = gps[kCGImagePropertyGPSLatitude] as? Double,
+              let longitude = gps[kCGImagePropertyGPSLongitude] as? Double else { return nil }
+        let south = (gps[kCGImagePropertyGPSLatitudeRef] as? String)?.uppercased() == "S"
+        let west = (gps[kCGImagePropertyGPSLongitudeRef] as? String)?.uppercased() == "W"
+        let location = PhotoCoordinates(latitude: south ? -abs(latitude) : latitude,
+                                        longitude: west ? -abs(longitude) : longitude)
+        return location.valid ? location : nil
+    }
+}

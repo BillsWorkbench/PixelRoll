@@ -7,9 +7,10 @@ struct DevelopControls: View {
     @EnvironmentObject private var settings: DevelopSettings
     @State private var savingPreset = false
     @State private var undoOpen = false
+    @State private var historyGroup: UUID?
     @State private var curveChannel = CurveChannel.rgb
-    private var values: PhotoAdjustments { photo.map { library.draft(for: $0.id).adjustments } ?? PhotoAdjustments() }
-    private var editable: Bool { photo?.isVideo == false && !library.libraryUnavailable && photo.map { library.noteErrors[$0.id] == nil } == true }
+    private var values: PhotoAdjustments { settings.historyDraft?.adjustments ?? photo.map { library.draft(for: $0.id).adjustments } ?? PhotoAdjustments() }
+    private var editable: Bool { (!settings.isPreviewingHistory || settings.historyDraft != nil) && photo?.isVideo == false && !library.libraryUnavailable && photo.map { library.noteErrors[$0.id] == nil } == true }
     private var photo: PhotoFile? { library.photos.first { $0.id == library.selection.id } }
     var body: some View {
         VStack(spacing: 0) {
@@ -21,7 +22,7 @@ struct DevelopControls: View {
                             .accessibilityLabel("RGB histogram of the displayed image")
                         cameraSummary
                     }
-                    presetRow
+                    presetRow.disabled(settings.historyDraft != nil)
             }.padding(14)
             Divider()
             ScrollView {
@@ -31,7 +32,7 @@ struct DevelopControls: View {
                     if let error = settings.error { Text(error).font(.caption).foregroundStyle(.red) }
                     section("White Balance") {
                         HStack(spacing: 8) {
-                            Picker("White Balance", selection: Binding(get: { values.whiteBalance }, set: { mode in edit { $0.whiteBalance = mode } })) {
+                            Picker("White Balance", selection: Binding(get: { values.whiteBalance }, set: { mode in edit("White Balance") { $0.whiteBalance = mode } })) {
                                 Text("As Shot").tag(PhotoAdjustments.WhiteBalance.asShot)
                                 Text("Custom").tag(PhotoAdjustments.WhiteBalance.custom)
                                 Text("Sampled Gray").tag(PhotoAdjustments.WhiteBalance.gray)
@@ -72,20 +73,20 @@ struct DevelopControls: View {
                         if !values.redEyeSpots.isEmpty {
                             Text("Darken Last Correction").font(.caption)
                             DottedSlider(value: Binding(get: { values.redEyeSpots.last?.darkening ?? 0 }, set: { amount in
-                                edit { adjustments in
+                                edit("Darken Last Red-eye Correction") { adjustments in
                                     guard let index = adjustments.redEyeSpots.indices.last else { return }
                                     adjustments.redEyeSpots[index].darkening = amount
                                 }
                             }), range: 0...1, step: 0.01, editingChanged: setInteraction)
                             .accessibilityLabel("Darken Last Correction")
-                            Button("Clear Red-eye Corrections") { settings.redEyeDraft = nil; edit { $0.redEyeSpots.removeAll() } }
+                            Button("Clear Red-eye Corrections") { settings.redEyeDraft = nil; edit("Clear Red-eye Corrections") { $0.redEyeSpots.removeAll() } }
                         }
                     }.disabled(!editable)
                     section("Curves") {
                         Picker("Channel", selection: $curveChannel) {
                             ForEach(CurveChannel.allCases) { Text($0.rawValue).tag($0) }
                         }
-                        CurveEditor(points: Binding(get: { values.curves[curveChannel] }, set: { points in edit { $0.curves[curveChannel] = points } }), histogram: rendered?.curveHistogram ?? [], channel: curveChannel, interaction: setInteraction)
+                        CurveEditor(points: Binding(get: { values.curves[curveChannel] }, set: { points in edit("Curves") { $0.curves[curveChannel] = points } }), histogram: rendered?.curveHistogram ?? [], channel: curveChannel, interaction: setInteraction)
                     }.disabled(!editable)
                     section("Tone") {
                         liveAdjustment("Exposure", key: \.exposure, range: -5...5, step: 0.05)
@@ -102,12 +103,23 @@ struct DevelopControls: View {
                     }
                     section("Color") { liveAdjustment("Vibrance", key: \.vibrance); liveAdjustment("Saturation", key: \.saturation) }
                     section("Detail", expanded: false) {
+                        if rendered?.raw9Supported == true || values.enhancedRaw {
+                            Toggle("Enhanced RAW (RAW 9)", isOn: Binding(get: { values.enhancedRaw }, set: { enabled in
+                                edit("Enhanced RAW") { $0.enhancedRaw = enabled }
+                            }))
+                            .disabled(!editable)
+                            if rendered?.raw9Active == true {
+                                Text("RAW 9 handles color noise automatically.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                         liveAdjustment("Sharpening", key: \.sharpening, range: 0...150)
                         liveAdjustment("Luminance Noise", key: \.luminanceNoise, range: 0...100)
                         liveAdjustment("Color Noise", key: \.colorNoise, range: 0...100)
+                            .disabled(rendered?.raw9Active == true)
                     }
                     section("Lens Corrections", expanded: false) {
-                        Picker("Lens Profile", selection: Binding(get: { values.lensProfile }, set: { profile in edit { $0.lensProfile = profile } })) {
+                        Picker("Lens Profile", selection: Binding(get: { values.lensProfile }, set: { profile in edit("Lens Profile") { $0.lensProfile = profile } })) {
                             ForEach(PhotoAdjustments.LensProfile.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.disabled(!editable || rendered?.lensProfileSupported != true)
                         Text(rendered?.lensProfileSupported == true ? (rendered?.lensProfileEnabled == true ? "macOS lens profile active" : "macOS lens profile off") : "No automatic lens profile available for this photo. Manual corrections are available below.")
@@ -189,16 +201,21 @@ struct DevelopControls: View {
         settings.redEyeDraft = nil
     }
 
-    private func edit(_ change: (inout PhotoAdjustments) -> Void) {
+    private func edit(_ action: String, _ change: (inout PhotoAdjustments) -> Void) {
         guard editable, let photo else { return }
         var changed = values; change(&changed)
+        if let draft = settings.historyDraft {
+            guard DevelopHistorySection(action: action) == draft.section else { return }
+            settings.historyDraft?.adjustments = changed
+            return
+        }
         settings.before = false
-        library.setAdjustments(changed, for: [photo.id])
+        library.setAdjustments(changed, for: [photo.id], action: action, historyGroup: historyGroup)
     }
     private func liveAdjustment(_ label: String, key: WritableKeyPath<PhotoAdjustments, Double>, range: ClosedRange<Double> = -100...100, step: Double = 1) -> some View {
         let binding = Binding(get: { values[keyPath: key] }, set: { value in
             guard range.contains(value) else { return }
-            edit { values in
+            edit(label) { values in
                 values[keyPath: key] = value
                 if key == \.temperature || key == \.tint { values.whiteBalance = .custom }
             }
@@ -213,18 +230,27 @@ struct DevelopControls: View {
             DottedSlider(value: binding, range: range, step: step, editingChanged: setInteraction).accessibilityLabel(label)
         }
         .simultaneousGesture(TapGesture(count: 2).onEnded {
-            edit { values in values[keyPath: key] = PhotoAdjustments()[keyPath: key] }
+            edit("Reset " + label) { values in values[keyPath: key] = PhotoAdjustments()[keyPath: key] }
         })
         .help("Double-click to reset " + label.lowercased())
         .disabled(!editable)
     }
     private func setInteraction(_ editing: Bool) {
         settings.interacting = editing
+        if settings.historyDraft != nil { return }
+        if editing {
+            if historyGroup == nil { historyGroup = UUID() }
+        } else {
+            historyGroup = nil
+        }
         if editing && !undoOpen { library.undoManager?.beginUndoGrouping(); undoOpen = true }
         if !editing && undoOpen { library.undoManager?.endUndoGrouping(); undoOpen = false }
     }
     private func section<Content: View>(_ title: String, expanded: Bool = true, @ViewBuilder content: () -> Content) -> some View {
-        DevelopSection(title: title, initiallyExpanded: expanded, content: content)
+        let active = settings.historyDraft?.section.rawValue == title
+        return DevelopSection(title: title, initiallyExpanded: expanded || active, content: content)
+            .id(title + (active ? "-history" : ""))
+            .disabled(settings.historyDraft != nil && !active)
     }
     private func adjustment(_ label: String, value: Double = 0, range: ClosedRange<Double> = -100...100, display: String = "0") -> some View {
         VStack(spacing: 3) {

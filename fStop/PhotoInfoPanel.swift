@@ -17,6 +17,16 @@ struct PhotoInfoPanel: View {
         }
     }
 
+    private static let primaryFields = [
+        (id: "tiff.Make", label: "Camera Make"),
+        (id: "tiff.Model", label: "Camera Model"),
+        (id: "exposure.FNumber", label: "Aperture"),
+        (id: "exposure.ExposureTime", label: "Shutter Speed"),
+        (id: "exposure.ISOSpeedRatings", label: "ISO"),
+        (id: "exposure.FocalLength", label: "Focal Length"),
+        (id: "exposure.FocalLenIn35mmFilm", label: "35 mm Equivalent")
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(photo?.isVideo == true ? "Video Information" : "Photo Information").font(.headline).padding()
@@ -31,7 +41,26 @@ struct PhotoInfoPanel: View {
                     .textFieldStyle(.roundedBorder).padding(.horizontal).padding(.bottom, 12)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
+                        if !photo.isVideo && search.isEmpty, let metadata {
+                            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                                ForEach(Self.primaryFields, id: \.id) { field in
+                                    GridRow {
+                                        Text(field.label).foregroundStyle(.secondary)
+                                        Text(metadata.allFields.first { $0.id == field.id }?.value ?? "—")
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                            .font(.callout)
+                        }
                         PhotoNotesEditor(library: library, photo: photo).id(photo.id)
+                        if let location = library.draft(for: photo.id).locationOverride, search.isEmpty {
+                            LabeledContent("Saved Map Location") {
+                                Text(String(format: "%.5f, %.5f", location.latitude, location.longitude))
+                                    .textSelection(.enabled)
+                            }
+                            .font(.caption)
+                        }
                         if loading {
                             ProgressView("Reading metadata…")
                         } else if let metadata {
@@ -40,7 +69,12 @@ struct PhotoInfoPanel: View {
                             }
                             if search.isEmpty {
                                 ForEach(metadata.sections) { section in
-                                    MetadataSectionView(section: section)
+                                    let remaining = section.fields.filter { field in
+                                        photo.isVideo || !Self.primaryFields.contains { $0.id == field.id }
+                                    }
+                                    if !remaining.isEmpty || section.fields.isEmpty {
+                                        MetadataSectionView(section: MetadataSection(title: section.title, fields: remaining))
+                                    }
                                 }
                             }
                             DisclosureGroup(isExpanded: Binding(

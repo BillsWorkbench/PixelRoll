@@ -77,6 +77,7 @@ import CoreImage
         precondition(model.currentPendingIDs.isEmpty)
         let reopened = try NotesStore.read(second)
         precondition(reopened.notes.adjustments == adjustments)
+        precondition(reopened.notes.editHistory.map(\.title) == ["Paste Adjustments"])
         print("PASS: batch adjustment paste preserves notes, grouped undo/redo and automatic sidecar saving")
 
         let renderer = DevelopRenderer()
@@ -87,8 +88,13 @@ import CoreImage
         let rotatedCrop = model.draft(for: firstID).adjustments
         precondition(rotatedCrop.clockwiseTurns == 1 && rotatedCrop.crop.width == adjustments.crop.height)
         precondition(rotatedCrop.crop.height == adjustments.crop.width && rotatedCrop.exposure == adjustments.exposure)
+        precondition(model.draft(for: firstID).editHistory.map(\.title) == ["Paste Adjustments", "Rotate Clockwise"])
         undo.undo()
         precondition(model.draft(for: firstID).adjustments == adjustments)
+        precondition(model.draft(for: firstID).editHistory.map(\.title) == ["Paste Adjustments"])
+        undo.redo()
+        precondition(model.draft(for: firstID).editHistory.last?.adjustments == rotatedCrop)
+        undo.undo()
 
         var quarterTurn = PhotoAdjustments()
         quarterTurn.clockwiseTurns = 1
@@ -142,5 +148,95 @@ import CoreImage
         let firstBytes = try Data(contentsOf: first), secondBytes = try Data(contentsOf: second)
         precondition(firstBytes == imageData && secondBytes == imageData)
         print("PASS: adjustments change rendered pixels/histogram, before restores baseline, gray sampling corrects channel bias, originals unchanged")
+
+        let historyFile = root.appendingPathComponent("History.jpg")
+        try imageData.write(to: historyFile)
+        var existing = PhotoAdjustments()
+        existing.exposure = 1
+        var history = PhotoNotes(adjustments: existing)
+        let prior = try await NotesStore.shared.save(history, photo: historyFile, access: root, expected: nil)
+        precondition(prior.notes.editHistory.isEmpty)
+        let slider = UUID()
+        var current = existing
+        for exposure in [1.2, 1.4, 1.8] {
+            current.exposure = exposure
+            history.recordAdjustments(current, action: "Exposure", group: slider)
+        }
+        current.clockwiseTurns = 1
+        history.recordAdjustments(current, action: "Rotate Clockwise")
+        _ = try await NotesStore.shared.save(history, photo: historyFile, access: root, expected: prior.revision)
+        let savedHistory = try NotesStore.read(historyFile)
+        precondition(savedHistory.notes == history)
+        precondition(history.editHistory.map(\.title) == ["Existing Adjustments", "Exposure", "Rotate Clockwise"])
+        precondition(history.editHistory.map { $0.adjustments.exposure } == [1, 1.8, 1.8])
+        let file = PhotoFile(url: historyFile)
+        let earlier = await renderer.render(photo: file, root: root, fullSize: false, adjustments: history.editHistory[1].adjustments)!
+        let latest = await renderer.render(photo: file, root: root, fullSize: false, adjustments: history.adjustments)!
+        precondition(earlier.image.width == latest.image.height && earlier.image.height == latest.image.width)
+        let afterPreview = try NotesStore.read(historyFile)
+        precondition(afterPreview == savedHistory)
+        print("PASS: ordered edit history, legacy starting state, grouped slider steps, reopen, undo/redo and read-only historical renders")
+
+        // Moving a repeated adjustment after another step changes which value wins.
+        var reordered = savedHistory.notes
+        let exposure = reordered.editHistory[1].id
+        var later = reordered.adjustments
+        later.exposure = 2.5
+        reordered.recordAdjustments(later, action: "Exposure Again")
+        let laterID = reordered.editHistory.last!.id
+        try reordered.rewriteHistory(exposure, destination: laterID)
+        precondition(reordered.editHistory.last?.id == exposure && reordered.adjustments.exposure == 1.8)
+        precondition(reordered.adjustments.clockwiseTurns == 1 && reordered.editHistory.first?.adjustments == existing)
+
+        // Persist patches so an operation remains reversible even if it was a no-op in an intermediate order.
+        let reorderedSave = try await NotesStore.shared.save(reordered, photo: historyFile, access: root, expected: savedHistory.revision)
+        reordered = try NotesStore.read(historyFile).notes
+        let rotation = reordered.editHistory.first { $0.title == "Rotate Clockwise" }!.id
+        try reordered.rewriteHistory(exposure, destination: rotation)
+        precondition(reordered.adjustments.exposure == 2.5)
+        try reordered.rewriteHistory(laterID, destination: nil)
+        precondition(reordered.adjustments.exposure == 1.8 && reordered.adjustments.clockwiseTurns == 1)
+        try reordered.rewriteHistory(exposure, destination: nil)
+        precondition(reordered.adjustments.exposure == existing.exposure && reordered.adjustments.clockwiseTurns == 1)
+        _ = try await NotesStore.shared.save(reordered, photo: historyFile, access: root, expected: reorderedSave.revision)
+        let afterDelete = try NotesStore.read(historyFile)
+        precondition(afterDelete.notes == reordered)
+        print("PASS: history reorder, deletion, legacy baseline, and operation persistence across reopen")
+
+
+        var grouped = PhotoNotes()
+        var groupValues = PhotoAdjustments()
+        for value in [0.25, 0.5, 0.75, 1, 1.25] {
+            groupValues.exposure = value
+            grouped.recordAdjustments(groupValues, action: "Exposure")
+        }
+        groupValues.texture = 10
+        grouped.recordAdjustments(groupValues, action: "Texture")
+        groupValues.exposure = 2
+        grouped.recordAdjustments(groupValues, action: "Exposure")
+        precondition(grouped.historyGroups.map(\.section) == [.tone, .presence, .tone])
+        precondition(grouped.historyGroups.map { $0.steps.count } == [5, 1, 1])
+        let individual = grouped.editableHistory[0]
+        var editedStep = individual.adjustments
+        editedStep.exposure = 0.35
+        try grouped.editHistoryGroup(endingAt: individual.id, section: .tone,
+                                     original: individual.adjustments, updated: editedStep, individualStep: true)
+        precondition(grouped.editableHistory.count == 7 && grouped.editableHistory[0].adjustments.exposure == 0.35)
+        precondition(grouped.adjustments.exposure == 2)
+        let firstTone = grouped.historyGroups[0]
+        let endpoint = firstTone.steps.last!
+        var editedTone = endpoint.adjustments
+        editedTone.shadows = 12
+        editedTone.exposure = 1.5
+        try grouped.editHistoryGroup(endingAt: endpoint.id, section: .tone,
+                                     original: endpoint.adjustments, updated: editedTone)
+        precondition(grouped.historyGroups[0].steps.count == 6)
+        precondition(grouped.historyGroups[0].steps.last?.adjustments == editedTone)
+        precondition(grouped.adjustments.exposure == 2 && grouped.adjustments.shadows == 12 && grouped.adjustments.texture == 10)
+        let moving = grouped.historyGroups[0].steps.map(\.id)
+        try grouped.rewriteHistory(moving, destination: grouped.historyGroups[1].id)
+        precondition(Array(grouped.editableHistory.dropFirst().prefix(moving.count)).map(\.id) == moving)
+        precondition(grouped.adjustments.exposure == 2 && grouped.adjustments.shadows == 12)
+        print("PASS: consecutive Develop groups, in-place group editing, later override, and moving grouped steps together")
     }
 }

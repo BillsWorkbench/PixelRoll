@@ -10,6 +10,9 @@ struct ContentView: View {
     @State private var isImporting = false
     @State private var scanningImportFolder = false
     @State private var aspectRatios: [URL: Double] = [:]
+    @State private var mapFocus: URL?
+    @State private var mapRequest = UUID()
+    @State private var layoutBeforeMap: LibraryLayout = .bento
     @AppStorage("fStop.libraryLayout") private var layout: LibraryLayout = .bento
     @StateObject private var library = LibraryModel()
     @StateObject private var exportController = ExportController()
@@ -113,7 +116,10 @@ struct ContentView: View {
                     .padding(14)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-            case .library: FolderSidebar(library: library, focused: $folderSidebarFocused)
+            case .library: FolderSidebar(library: library, focused: $folderSidebarFocused, showOnMap: { folder in
+                library.selectFolder(folder)
+                showMap()
+            })
             case .develop: DevelopControls(library: library, rendered: developedImage)
             case .publish: PublishControls(library: library, export: exportController)
             }
@@ -197,7 +203,10 @@ struct ContentView: View {
                             ForEach(LibraryLayout.allCases) { value in Text(value.rawValue).tag(value) }
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
-                        .onChange(of: layout) { _, _ in browserFocused = true }
+                        .onChange(of: layout) { old, new in
+                            if new == .map && old != .map { layoutBeforeMap = old }
+                            if new != .map { mapFocus = nil; browserFocused = true }
+                        }
                         Toggle("Subfolders", isOn: $library.includesSubfolders)
                             .toggleStyle(.checkbox).fixedSize()
                             .disabled(library.isScanning || !library.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -248,7 +257,14 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let root = library.root {
-                if library.photos.isEmpty && library.notesFilter.active {
+                if layout == .map {
+                    LibraryMapView(library: library, root: root, focus: mapFocus) { photo in
+                        library.beginUserNavigation()
+                        library.selection.id = photo.id
+                        library.workspace.showingPreview = true
+                        layout = layoutBeforeMap
+                    }.id(mapRequest)
+                } else if library.photos.isEmpty && library.notesFilter.active {
                     ContentUnavailableView("No Items Match These Filters", systemImage: "line.3.horizontal.decrease.circle",
                                            description: Text("Clear the filters to see the other items in this folder."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -266,19 +282,22 @@ struct ContentView: View {
                         let rows = layout == .bento ? bentoRows(width: geometry.size.width) : []
                         ZStack {
                             if library.workspace.showingPreview, let photo = selectedPhoto, photo.isVideo {
-                                VideoPreview(photo: photo, root: root).id(photo.id)
+                                VideoPreview(photo: photo, root: root)
+                                    .contextMenu { ExternalEditorMenu(library: library, file: photo.url) }
+                                    .id(photo.id)
                             } else if library.workspace.showingPreview, let photo = selectedPhoto {
-                                PhotoPreview(photo: photo, root: root, adjustments: library.draft(for: photo.id).adjustments)
+                                PhotoPreview(photo: photo, root: root, adjustments: library.draft(for: photo.id).adjustments) {
+                                    library.workspace.showingPreview = false
+                                    browserFocused = true
+                                }
                                     .contextMenu {
-                                Button("Select All") { library.selection.selectAll(in: library.photos) }
-                                Button("Reveal in Finder") { library.revealInFinder(photo.url) }
-                            }
-                            .id(photo.id)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture(count: 2) {
-                                        library.workspace.showingPreview = false
-                                        browserFocused = true
+                                        ExternalEditorMenu(library: library, file: photo.url)
+                                        Button("Select All") { library.selection.selectAll(in: library.photos) }
+                                        Button("Reveal in Finder") { library.revealInFinder(photo.url) }
+                                        Button("Show on Map") { showMap(photo) }
                                     }
+                                    .id(photo.id)
+                                    .contentShape(Rectangle())
                                     .accessibilityAction(named: Text("Return to Grid")) {
                                         library.workspace.showingPreview = false
                                         browserFocused = true
@@ -330,7 +349,7 @@ struct ContentView: View {
                             Button("\(library.currentPendingIDs.count) unsaved") { showingPendingSaves = true }
                                 .buttonStyle(.link).help("Review unsaved changes across this library")
                         }
-                        let previewHint = selectedPhoto?.isVideo == true ? "Esc: library · Use player controls to play or seek" : "Double-click, Space or Esc: library · ← →: browse"
+                        let previewHint = selectedPhoto?.isVideo == true ? "Esc: library · Use player controls to play or seek" : "Scroll: zoom · Wheel drag: pan · Double-click or Esc: library"
                         Text(library.workspace.showingPreview ? previewHint : "0–5: rate · X: reject · Space: preview")
                             .foregroundStyle(.secondary)
                     }
@@ -600,6 +619,14 @@ struct ContentView: View {
         return library.photos[row.id].id
     }
 
+    private func showMap(_ photo: PhotoFile? = nil) {
+        library.workspace.showingPreview = false
+        if let photo { library.selection.id = photo.id }
+        mapFocus = photo?.id
+        mapRequest = UUID()
+        layout = .map
+    }
+
     private func libraryTile(_ photo: PhotoFile, root: URL, height: Double, bentoWidth: Double? = nil,
                              stackedFooter: Bool = false) -> some View {
         PhotoGridItem(library: library, photo: photo, root: root, selected: library.selection.ids.contains(photo.id),
@@ -614,7 +641,8 @@ struct ContentView: View {
                           browserFocused = true
                       },
                       selectAll: { library.selection.selectAll(in: library.photos) },
-                      reveal: { library.revealInFinder(photo.url) })
+                      reveal: { library.revealInFinder(photo.url) },
+                      showOnMap: { showMap(photo) })
             .equatable()
     }
 }
@@ -635,6 +663,7 @@ private struct PhotoGridItem: View, Equatable {
     let open: () -> Void
     let selectAll: () -> Void
     let reveal: () -> Void
+    let showOnMap: () -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.photo == rhs.photo && lhs.root == rhs.root && lhs.selected == rhs.selected &&
@@ -723,8 +752,10 @@ private struct PhotoGridItem: View, Equatable {
             .accessibilityAction { select(NSEvent.modifierFlags) }
             .accessibilityAction(named: Text("Open Preview"), open)
             .contextMenu {
+                ExternalEditorMenu(library: library, file: photo.url)
                 Button("Select All", action: selectAll)
                 Button("Reveal in Finder", action: reveal)
+                if !photo.isVideo { Button("Show on Map", action: showOnMap) }
                 Divider()
                 AdjustmentContextMenu(library: library, photo: photo.id)
             }
@@ -849,6 +880,7 @@ private struct PhotoPreview: View {
     let photo: PhotoFile
     let root: URL
     let adjustments: PhotoAdjustments
+    let close: () -> Void
     private struct Request: Equatable { let photo: PhotoFile; let adjustments: PhotoAdjustments }
     @State private var image: CGImage?
     @State private var finished = false
@@ -857,10 +889,7 @@ private struct PhotoPreview: View {
         ZStack {
             Color.black.opacity(0.94)
             if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-                    .padding(20)
+                DevelopCanvas(image: image, actualPixels: false, photoID: photo.id, doubleClick: close)
                     .accessibilityLabel(photo.url.lastPathComponent)
             } else if finished {
                 ContentUnavailableView("Preview Unavailable", systemImage: "photo.badge.exclamationmark",
@@ -904,13 +933,13 @@ struct AdjustmentContextMenu: View {
             guard let values = clipboard.values else { return }
             let targets = library.selection.ids.contains(photo) ? Array(library.selection.ids) : [photo]
             library.setAdjustments(values, for: targets, action: "Paste Adjustments")
-        }.disabled(clipboard.values == nil || !library.canEditSelection)
+        }.disabled(settings.isPreviewingHistory || clipboard.values == nil || !library.canEditSelection)
         Button("Save Adjustments as Preset…") { settings.error = nil; settings.presetPhoto = photo }
             .disabled(library.noteErrors[photo] != nil || library.libraryUnavailable)
     }
 }
 
 private enum LibraryLayout: String, CaseIterable, Identifiable {
-    case grid = "Grid", bento = "Bento"
+    case grid = "Grid", bento = "Bento", map = "Map"
     var id: Self { self }
 }

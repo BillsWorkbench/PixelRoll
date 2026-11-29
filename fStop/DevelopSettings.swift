@@ -11,6 +11,9 @@ import Combine
     @Published var redEyeDraft: RedEyeSpot?
     @Published var redEyeRadius = 0.015
     @Published var before = false
+    @Published var historyDraft: DevelopHistoryDraft?
+    @Published var historyPreview: DevelopHistorySelection?
+    var isPreviewingHistory: Bool { historyPreview != nil }
     @Published var cropDraft: PhotoCrop?
     @Published var presetPhoto: URL?
     @Published var busy = false

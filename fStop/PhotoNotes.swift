@@ -6,15 +6,204 @@ nonisolated enum PhotoFlag: String, Codable, CaseIterable, Identifiable, Sendabl
     nonisolated var title: String { switch self { case .none: "Unflagged"; case .pick: "Pick"; case .reject: "Reject" } }
 }
 
+nonisolated struct DevelopHistoryStep: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let title: String
+    var adjustments: PhotoAdjustments
+    var patch: Data? = nil
+
+    var valid: Bool { !title.isEmpty && adjustments.valid }
+}
+
+nonisolated enum DevelopHistorySection: String, Sendable {
+    case tone = "Tone", presence = "Presence", color = "Color", detail = "Detail"
+    case whiteBalance = "White Balance", curves = "Curves", lens = "Lens Corrections"
+
+    init?(action: String) {
+        let name = action.hasPrefix("Reset ") ? String(action.dropFirst(6)) : action
+        switch name {
+        case "Exposure", "Contrast", "Highlights", "Shadows", "Whites", "Blacks", Self.tone.rawValue: self = .tone
+        case "Texture", "Clarity", "Dehaze", Self.presence.rawValue: self = .presence
+        case "Vibrance", "Saturation", Self.color.rawValue: self = .color
+        case "Sharpening", "Luminance Noise", "Color Noise", "Enhanced RAW", Self.detail.rawValue: self = .detail
+        case "Temperature", "Tint", "Pick Gray", Self.whiteBalance.rawValue: self = .whiteBalance
+        case Self.curves.rawValue: self = .curves
+        case "Lens Profile", "Distortion", "Vignette", "Red / Cyan", "Blue / Yellow", Self.lens.rawValue: self = .lens
+        default: return nil
+        }
+    }
+}
+
+nonisolated struct DevelopHistoryDraft {
+    let step: UUID
+    let section: DevelopHistorySection
+    let original: PhotoAdjustments
+    var individualStep = false
+    var adjustments: PhotoAdjustments
+}
+
+nonisolated struct DevelopHistoryGroup: Identifiable {
+    let section: DevelopHistorySection?
+    var steps: [DevelopHistoryStep]
+    var id: UUID { steps[0].id }
+}
+
+nonisolated struct PhotoCoordinates: Codable, Equatable, Hashable, Sendable {
+    let latitude: Double
+    let longitude: Double
+
+    var valid: Bool { (-90...90).contains(latitude) && (-180...180).contains(longitude) }
+}
+
 nonisolated struct PhotoNotes: Codable, Equatable, Sendable {
     var rating = 0
     var flag: PhotoFlag = .none
     var keywords: [String] = []
     var caption = ""
+    var locationOverride: PhotoCoordinates?
     var adjustments = PhotoAdjustments()
+    private(set) var editHistory: [DevelopHistoryStep] = []
+
+    mutating func recordAdjustments(_ next: PhotoAdjustments, action: String, group: UUID? = nil) {
+        guard next != adjustments else { return }
+        let previous = editHistory.last?.adjustments ?? PhotoAdjustments()
+        if previous != adjustments {
+            editHistory.append(DevelopHistoryStep(id: UUID(), title: "Existing Adjustments", adjustments: adjustments))
+        }
+        if let group, let last = editHistory.indices.last, editHistory[last].id == group {
+            let beforeGroup = last > 0 ? editHistory[last - 1].adjustments : PhotoAdjustments()
+            if next == beforeGroup { editHistory.removeLast() }
+            else { editHistory[last].adjustments = next }
+        } else {
+            let id = group.flatMap { candidate in editHistory.contains { $0.id == candidate } ? nil : candidate } ?? UUID()
+            editHistory.append(DevelopHistoryStep(id: id, title: action, adjustments: next))
+        }
+        adjustments = next
+    }
+
+    var editableHistory: [DevelopHistoryStep] {
+        editHistory.first?.title == "Existing Adjustments" ? Array(editHistory.dropFirst()) : editHistory
+    }
+
+    var historyGroups: [DevelopHistoryGroup] {
+        var groups: [DevelopHistoryGroup] = []
+        for step in editableHistory {
+            let section = DevelopHistorySection(action: step.title)
+            if let section, let index = groups.indices.last, groups[index].section == section {
+                groups[index].steps.append(step)
+            } else {
+                groups.append(DevelopHistoryGroup(section: section, steps: [step]))
+            }
+        }
+        return groups
+    }
+
+    mutating func rewriteHistory(_ id: UUID, destination: UUID?) throws {
+        try rewriteHistory([id], destination: destination)
+    }
+
+    mutating func rewriteHistory(_ ids: [UUID], destination: UUID?) throws {
+        let selected = Set(ids)
+        let steps = editableHistory
+        guard !selected.isEmpty, selected.isSubset(of: Set(steps.map(\.id))),
+              !selected.contains(where: { $0 == destination }),
+              destination == nil || steps.contains(where: { $0.id == destination }) else { return }
+        var operations = try historyOperations()
+        let moving = operations.filter { selected.contains($0.id) }
+        let start = operations.firstIndex { selected.contains($0.id) }!
+        let target = destination.flatMap { id in operations.firstIndex { $0.id == id } }
+        operations.removeAll { selected.contains($0.id) }
+        if let destination, let index = operations.firstIndex(where: { $0.id == destination }), let target {
+            operations.insert(contentsOf: moving, at: index + (target > start ? 1 : 0))
+        }
+        try replayHistory(operations)
+    }
+
+    mutating func editHistoryGroup(endingAt id: UUID, section: DevelopHistorySection,
+                                   original: PhotoAdjustments, updated: PhotoAdjustments,
+                                   individualStep: Bool = false) throws {
+        guard updated != original, let group = historyGroups.first(where: { group in
+            individualStep ? group.steps.contains(where: { $0.id == id }) : group.steps.last?.id == id
+        }), group.section == section,
+        group.steps.first(where: { $0.id == id })?.adjustments == original else { return }
+        var operations = try historyOperations()
+        guard let index = operations.firstIndex(where: { $0.id == id }) else { return }
+        let patch = try Self.historyPatch(from: Self.adjustmentFields(original), to: Self.adjustmentFields(updated))
+        if individualStep {
+            guard let old = operations[index].patch,
+                  var fields = try JSONSerialization.jsonObject(with: old) as? [String: Any],
+                  let updates = try JSONSerialization.jsonObject(with: patch) as? [String: Any] else { throw NotesError.invalid }
+            fields.merge(updates) { _, updated in updated }
+            operations[index].patch = try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
+        } else {
+            operations.insert(DevelopHistoryStep(id: UUID(), title: section.rawValue, adjustments: updated, patch: patch), at: index + 1)
+        }
+        try replayHistory(operations)
+    }
+
+    private var historyBaseline: DevelopHistoryStep? {
+        editHistory.first.flatMap { $0.title == "Existing Adjustments" ? $0 : nil }
+    }
+
+    private func historyOperations() throws -> [DevelopHistoryStep] {
+        let baseline = historyBaseline
+        var state = try Self.adjustmentFields(baseline?.adjustments ?? PhotoAdjustments())
+        var operations = try editableHistory.map { original in
+            var step = original
+            let next = try Self.adjustmentFields(step.adjustments)
+            if step.patch == nil {
+                step.patch = try Self.historyPatch(from: state, to: next)
+            }
+            state = next
+            return step
+        }
+        // A compatible older build can update the current settings while leaving history intact.
+        let lastSnapshot = editHistory.last?.adjustments ?? PhotoAdjustments()
+        if lastSnapshot != adjustments {
+            let next = try Self.adjustmentFields(adjustments)
+            let patch = try Self.historyPatch(from: state, to: next)
+            operations.append(DevelopHistoryStep(id: UUID(), title: "External Adjustments", adjustments: adjustments, patch: patch))
+        }
+        return operations
+    }
+
+    private mutating func replayHistory(_ steps: [DevelopHistoryStep]) throws {
+        let baseline = historyBaseline
+        var operations = steps
+        var state = try Self.adjustmentFields(baseline?.adjustments ?? PhotoAdjustments())
+        for index in operations.indices {
+            guard let data = operations[index].patch,
+                  let patch = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw NotesError.invalid }
+            for (key, value) in patch { state[key] = value is NSNull ? nil : value }
+            let snapshot = try JSONSerialization.data(withJSONObject: state)
+            operations[index].adjustments = try JSONDecoder().decode(PhotoAdjustments.self, from: snapshot)
+        }
+        editHistory = (baseline.map { [$0] } ?? []) + operations
+        adjustments = editHistory.last?.adjustments ?? PhotoAdjustments()
+    }
+
+    private static func historyPatch(from state: [String: Any], to next: [String: Any]) throws -> Data {
+        var fields: [String: Any] = [:]
+        for key in Set(state.keys).union(next.keys) {
+            let before = state[key] as? NSObject ?? NSNull()
+            let after = next[key] ?? NSNull()
+            if !before.isEqual(after) { fields[key] = after }
+        }
+        return try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
+    }
+
+    private static func adjustmentFields(_ value: PhotoAdjustments) throws -> [String: Any] {
+        let encoded = try JSONEncoder().encode(value)
+        guard let fields = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else { throw NotesError.invalid }
+        return fields
+    }
+
+    var historyValid: Bool {
+        editHistory.allSatisfy(\.valid) && Set(editHistory.map(\.id)).count == editHistory.count
+    }
     var isRejected: Bool { flag == .reject }
     var isPick: Bool { rating > 0 && !isRejected }
-    enum CodingKeys: String, CodingKey { case rating, flag, keywords, caption, adjustments }
+    enum CodingKeys: String, CodingKey { case rating, flag, keywords, caption, adjustments, editHistory, locationOverride }
     init(rating: Int = 0, flag: PhotoFlag = .none, keywords: [String] = [], caption: String = "", adjustments: PhotoAdjustments = PhotoAdjustments()) {
         self.rating = rating; self.flag = flag; self.keywords = keywords; self.caption = caption; self.adjustments = adjustments
     }
@@ -24,8 +213,10 @@ nonisolated struct PhotoNotes: Codable, Equatable, Sendable {
         flag = try fields.decode(PhotoFlag.self, forKey: .flag)
         keywords = try fields.decode([String].self, forKey: .keywords)
         caption = try fields.decode(String.self, forKey: .caption)
+        locationOverride = try fields.decodeIfPresent(PhotoCoordinates.self, forKey: .locationOverride)
         adjustments = try fields.decodeIfPresent(PhotoAdjustments.self, forKey: .adjustments) ?? PhotoAdjustments()
-        guard adjustments.valid else { throw NotesError.invalid }
+        editHistory = try fields.decodeIfPresent([DevelopHistoryStep].self, forKey: .editHistory) ?? []
+        guard adjustments.valid, historyValid, locationOverride?.valid != false else { throw NotesError.invalid }
     }
 
 }
@@ -79,7 +270,7 @@ actor NotesStore {
     func save(_ notes: PhotoNotes, photo: URL, access: URL, expected: Data?) throws -> NotesSnapshot {
         let scoped = access.startAccessingSecurityScopedResource()
         defer { if scoped { access.stopAccessingSecurityScopedResource() } }
-        guard notes.adjustments.valid, (0...5).contains(notes.rating), SessionPaths.relative(photo, to: access) != nil,
+        guard notes.adjustments.valid, notes.historyValid, notes.locationOverride?.valid != false, (0...5).contains(notes.rating), SessionPaths.relative(photo, to: access) != nil,
               (try? photo.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
               (try? FileManager.default.destinationOfSymbolicLink(atPath: photo.path)) == nil else { throw NotesError.invalid }
         let current = try Self.read(photo)
@@ -93,11 +284,19 @@ actor NotesStore {
         object["flag"] = notes.flag.rawValue
         object["keywords"] = notes.keywords
         object["caption"] = notes.caption
+        object["locationOverride"] = notes.locationOverride.map {
+            ["latitude": $0.latitude, "longitude": $0.longitude]
+        }
         var adjustmentFields = object["adjustments"] as? [String: Any] ?? [:]
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(notes.adjustments)) as! [String: Any]
         for (key, value) in encoded { adjustmentFields[key] = value }
         if notes.adjustments.presetID == nil { adjustmentFields.removeValue(forKey: "presetID") }
         object["adjustments"] = adjustmentFields
+        if notes.editHistory.isEmpty {
+            object.removeValue(forKey: "editHistory")
+        } else {
+            object["editHistory"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(notes.editHistory))
+        }
         object["updatedAt"] = ISO8601DateFormatter().string(from: Date())
         let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: Self.sidecar(for: photo), options: .atomic)

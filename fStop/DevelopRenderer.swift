@@ -12,6 +12,8 @@ nonisolated struct DevelopImage: @unchecked Sendable {
     let sourceAspect: Double
     let lensProfileSupported: Bool
     let lensProfileEnabled: Bool
+    let raw9Supported: Bool
+    let raw9Active: Bool
 }
 
 // Separate from library thumbnails: RAW work must never block scrolling the library.
@@ -23,6 +25,9 @@ actor DevelopRenderer {
     private var rawTemperature: Float = 6500
     private var rawLensEnabled = false
     private var rawTint: Float = 0
+    private var rawLuminance: Float = 0
+    private var raw9Supported = false
+    private var raw9Active = false
     private(set) var rawDecoderCreations = 0
     private var rasterKey: String?
     private var rasterImage: CGImage?
@@ -38,7 +43,8 @@ actor DevelopRenderer {
         let sourceKey = "\(photo.url.path)|\(fingerprint.token)"
         let limitSize = maximumDimension ?? (interactive && !fullSize ? 1280 : 2560)
         let key = "\(sourceKey)|\(fullSize)|\(limitSize)|\(includeHistogram)|\(adjustments.cacheToken)"
-        if rawKey != sourceKey { rawFilter = nil; rawKey = nil; rasterImage = nil; rasterKey = nil; context.clearCaches() }
+        let decoderKey = "\(sourceKey)|\(adjustments.enhancedRaw)"
+        if rawKey != decoderKey { rawFilter = nil; rawKey = nil; rasterImage = nil; rasterKey = nil; context.clearCaches() }
         if key == lastKey { return lastImage }
         // Release the previous full-size bitmap before decoding another one.
         lastImage = nil; lastKey = nil
@@ -56,14 +62,29 @@ actor DevelopRenderer {
         var native = fullSize
         if isRAW {
             if rawFilter == nil {
-                rawFilter = CIRAWFilter(imageURL: photo.url); rawKey = sourceKey
-                rawLensEnabled = rawFilter?.isLensCorrectionEnabled ?? false
-                rawTemperature = rawFilter?.neutralTemperature ?? 6500; rawTint = rawFilter?.neutralTint ?? 0
-                if rawFilter != nil { rawDecoderCreations += 1 }
+                rawKey = decoderKey
+                configureRawFilter(for: photo.url, enhanced: adjustments.enhancedRaw)
             }
-        } else { rawFilter = nil; rawKey = sourceKey }
-        if isRAW, let filter = rawFilter {
+            if let filter = rawFilter {
+                rendered = renderRaw(filter)
+                if rendered == nil, raw9Active, !Task.isCancelled {
+                    configureRawFilter(for: photo.url, enhanced: false)
+                    if let fallback = rawFilter { rendered = renderRaw(fallback) }
+                }
+                if rendered != nil {
+                    rawAdjusted = true
+                    status = raw9Active ? "Developed RAW 9" : "Developed RAW"
+                    if adjustments.enhancedRaw && !raw9Active { status += " · RAW 9 unavailable" }
+                }
+            }
+        } else {
+            rawFilter = nil; rawKey = decoderKey
+            raw9Supported = false; raw9Active = false
+        }
+
+        func renderRaw(_ filter: CIRAWFilter) -> CGImage? {
             lensSupported = filter.isLensCorrectionSupported
+            lensEnabled = false
             if lensSupported {
                 filter.isLensCorrectionEnabled = adjustments.lensProfile == .automatic ? rawLensEnabled : adjustments.lensProfile == .enabled
                 lensEnabled = filter.isLensCorrectionEnabled
@@ -73,14 +94,24 @@ actor DevelopRenderer {
             filter.exposure = Float(adjustments.exposure)
             filter.neutralTemperature = adjustments.whiteBalance == .custom ? Float(adjustments.temperature) : rawTemperature
             filter.neutralTint = adjustments.whiteBalance == .custom ? Float(adjustments.tint) : rawTint
-            if !Task.isCancelled, let output = filter.outputImage {
-                sourceAspect = output.extent.width / output.extent.height
-                if includeHistogram && !adjustments.curves.isIdentity { curveInput = Self.adjust(output, settings: beforeCurves, raw: true) }
-                let adjusted = Self.adjust(output, settings: adjustments, raw: true)
-                rendered = context.createCGImage(adjusted, from: adjusted.extent, format: .RGBA8,
-                                                  colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+            var settings = adjustments
+            var histogramSettings = beforeCurves
+            if raw9Active {
+                settings.colorNoise = 0
+                histogramSettings.colorNoise = 0
+                if filter.isLuminanceNoiseReductionSupported {
+                    let baseline = min(1, max(0, rawLuminance))
+                    filter.luminanceNoiseReductionAmount = baseline + (1 - baseline) * Float(adjustments.luminanceNoise / 100)
+                    settings.luminanceNoise = 0
+                    histogramSettings.luminanceNoise = 0
+                }
             }
-            if rendered != nil { status = "Developed RAW"; rawAdjusted = true }
+            guard !Task.isCancelled, let output = filter.outputImage else { return nil }
+            sourceAspect = output.extent.width / output.extent.height
+            curveInput = includeHistogram && !adjustments.curves.isIdentity ? Self.adjust(output, settings: histogramSettings, raw: true) : nil
+            let adjusted = Self.adjust(output, settings: settings, raw: true)
+            return context.createCGImage(adjusted, from: adjusted.extent, format: .RGBA8,
+                                         colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
         }
         guard !Task.isCancelled else { return nil }
         if rendered == nil, let source {
@@ -125,9 +156,31 @@ actor DevelopRenderer {
         guard !Task.isCancelled else { return nil }
         if !adjustments.clockwiseTurns.isMultiple(of: 2) { sourceAspect = 1 / sourceAspect }
         let result = DevelopImage(image: final, status: status, fullResolution: native,
-                                  histogram: includeHistogram ? Self.histogram(final) : [], curveHistogram: curveHistogram, sourceAspect: sourceAspect, lensProfileSupported: rawAdjusted && lensSupported, lensProfileEnabled: rawAdjusted && lensEnabled)
+                                  histogram: includeHistogram ? Self.histogram(final) : [], curveHistogram: curveHistogram, sourceAspect: sourceAspect, lensProfileSupported: rawAdjusted && lensSupported, lensProfileEnabled: rawAdjusted && lensEnabled,
+                                  raw9Supported: raw9Supported, raw9Active: rawAdjusted && raw9Active)
         lastKey = key; lastImage = result
         return result
+    }
+
+    private func configureRawFilter(for url: URL, enhanced: Bool) {
+        let filter = CIRAWFilter(imageURL: url)
+        rawFilter = filter
+        raw9Supported = false
+        raw9Active = false
+        guard let filter else { return }
+        rawDecoderCreations += 1
+        if #available(macOS 27, *),
+           let version = filter.supportedDecoderVersions.first(where: { $0 == .version9 || $0 == .version9DNG }) {
+            raw9Supported = true
+            if enhanced {
+                filter.decoderVersion = version
+                raw9Active = true
+            }
+        }
+        rawLensEnabled = filter.isLensCorrectionEnabled
+        rawTemperature = filter.neutralTemperature
+        rawTint = filter.neutralTint
+        rawLuminance = filter.luminanceNoiseReductionAmount
     }
 
     nonisolated static func adjust(_ input: CIImage, settings s: PhotoAdjustments, raw: Bool) -> CIImage {

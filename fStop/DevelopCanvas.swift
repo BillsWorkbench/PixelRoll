@@ -5,6 +5,7 @@ struct DevelopCanvas: NSViewRepresentable {
     let image: CGImage
     let actualPixels: Bool
     let photoID: URL
+    var doubleClick: (() -> Void)? = nil
     var crop: PhotoCrop? = nil
     var cropChanged: ((PhotoCrop) -> Void)? = nil
     var sample: ((CGPoint) -> Void)? = nil
@@ -13,11 +14,18 @@ struct DevelopCanvas: NSViewRepresentable {
     var changeRedEyeDraft: ((RedEyeSpot) -> Void)? = nil
 
     func makeNSView(context: Context) -> DevelopScrollView { DevelopScrollView() }
-    func updateNSView(_ view: DevelopScrollView, context: Context) { view.show(image, photoID: photoID, actualPixels: actualPixels, sample: sample, redEyeRadius: redEyeRadius, redEyeDraft: redEyeDraft, changeRedEyeDraft: changeRedEyeDraft, crop: crop, cropChanged: cropChanged) }
+    func updateNSView(_ view: DevelopScrollView, context: Context) {
+        view.doubleClick = doubleClick
+        view.show(image, photoID: photoID, actualPixels: actualPixels, sample: sample, redEyeRadius: redEyeRadius, redEyeDraft: redEyeDraft, changeRedEyeDraft: changeRedEyeDraft, crop: crop, cropChanged: cropChanged)
+    }
 }
 
 final class DevelopScrollView: NSScrollView {
     private let picture = PannablePhoto()
+    var doubleClick: (() -> Void)? {
+        get { picture.doubleClick }
+        set { picture.doubleClick = newValue }
+    }
     private var bitmap: CGImage?
     private var photoID: URL?
     private var actualPixels = false
@@ -110,6 +118,7 @@ final class DevelopScrollView: NSScrollView {
 
 final class PannablePhoto: NSImageView {
     var photoRect = NSRect.zero
+    var doubleClick: (() -> Void)?
     var sample: ((CGPoint) -> Void)?
     var redEyeRadius: Double? {
         didSet {
@@ -236,6 +245,10 @@ final class PannablePhoto: NSImageView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2, let doubleClick {
+            doubleClick()
+            return
+        }
         if let redEyeDraft {
             dragPupil(redEyeDraft, from: event)
             return

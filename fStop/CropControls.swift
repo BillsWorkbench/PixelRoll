@@ -68,6 +68,6 @@ struct CropControls: View {
                     }.buttonStyle(.borderedProminent)
                 }.controlSize(.small)
             }
-        }.disabled(photo == nil || library.libraryUnavailable || rendered == nil || photo.map { library.noteErrors[$0.id] != nil } == true)
+        }.disabled(settings.isPreviewingHistory || photo == nil || library.libraryUnavailable || rendered == nil || photo.map { library.noteErrors[$0.id] != nil } == true)
     }
 }

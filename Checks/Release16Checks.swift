@@ -81,6 +81,26 @@ import UniformTypeIdentifiers
         let notEnlarged = saved(try await exporter.export(item,root:root,destination:output,options:options))
         precondition(CGImageSourceCreateImageAtIndex(source(notEnlarged),0,nil)!.width == 240)
         print("PASS: full-size lossless TIFF matches developed pixels, resizing never enlarges, and GPS is included only when requested")
+
+        let embedded = PhotoLocationIndex.read(url)
+        precondition(embedded == PhotoCoordinates(latitude: 37, longitude: -115))
+        let location = PhotoCoordinates(latitude: -12.25, longitude: 130.5)
+        var locatedNotes = notes
+        locatedNotes.locationOverride = location
+        let locationSave = try await NotesStore.shared.save(locatedNotes, photo: url, access: root, expected: nil)
+        let reopenedLocation = try NotesStore.read(url)
+        precondition(reopenedLocation.notes.locationOverride == location)
+        let located = ExportPhoto(photo: item.photo, notes: reopenedLocation.notes)
+        let locatedCopy = saved(try await exporter.export(located, root: root, destination: output, options: options))
+        let privateCopy = saved(try await exporter.export(located, root: root, destination: output, options: ExportOptions()))
+        precondition(PhotoLocationIndex.read(locatedCopy) == location)
+        precondition(PhotoLocationIndex.read(privateCopy) == nil)
+        locatedNotes.locationOverride = nil
+        _ = try await NotesStore.shared.save(locatedNotes, photo: url, access: root, expected: locationSave.revision)
+        let resetLocation = try NotesStore.read(url)
+        precondition(resetLocation.notes.locationOverride == nil && PhotoLocationIndex.read(url) == embedded)
+        print("PASS: GPS signs, sidecar override persistence and reset, export opt-in, and original embedded coordinates")
+
         var stripped = ExportOptions(); stripped.metadata = false
         let noMetadata = saved(try await exporter.export(item,root:root,destination:output,options:stripped))
         let strippedProps = CGImageSourceCopyPropertiesAtIndex(source(noMetadata),0,nil) as! [CFString: Any]

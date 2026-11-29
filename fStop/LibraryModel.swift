@@ -496,9 +496,15 @@ final class LibraryModel: ObservableObject {
             highlightedFolder = selectedFolder
             return
         }
-        var folder = photo.url.deletingLastPathComponent()
+        let folder = photo.url.deletingLastPathComponent()
         let rootPath = root.resolvingSymlinksInPath().path
         highlightedFolder = folder.resolvingSymlinksInPath().path == rootPath ? root : folder
+        expandParents(of: folder, in: root)
+    }
+
+    private func expandParents(of target: URL, in root: URL) {
+        let rootPath = root.resolvingSymlinksInPath().path
+        var folder = target
         while folder.resolvingSymlinksInPath().path != rootPath {
             let parent = folder.deletingLastPathComponent()
             guard parent.path != folder.path, SessionPaths.relative(parent, to: root) != nil else { break }
@@ -773,6 +779,41 @@ extension LibraryModel {
         }
     }
 
+    func mergeFolder(_ source: URL, into destination: URL) async -> Bool {
+        guard let root, !libraryUnavailable, !isScanning, !isManagingKeywords,
+              FolderMerger.canMerge(source: source, into: destination, library: root) else { return false }
+        let granted = await withCheckedContinuation { continuation in
+            ensureWriteAccess { continuation.resume(returning: $0) }
+        }
+        guard granted, self.root == root, !libraryUnavailable, !isScanning, !isManagingKeywords,
+              let access = writeAccessURL else { return false }
+        guard currentPendingIDs.isEmpty, savingNoteIDs.isEmpty, noteDrafts.isEmpty else {
+            operationError = "Save or discard pending sidecar changes before merging folders."
+            return false
+        }
+        watcher = nil
+        automaticRefreshTask?.cancel()
+        let result = await Task.detached(priority: .userInitiated) {
+            Result { try FolderMerger.merge(source: source, into: destination, library: root, access: access) }
+        }.value
+        guard self.root == root else { return false }
+        startWatching(root)
+        switch result {
+        case .success(let count):
+            selectFolder(destination)
+            workspace.showingSearch = false
+            notesFilter = NotesFilter()
+            expandParents(of: destination, in: root)
+            sessionNotice = "Merged \(count) \(count == 1 ? "file" : "files") into \(destination.lastPathComponent)."
+            load(root, folder: destination, photo: nil, preservingContent: true, changes: [.rescan])
+            return true
+        case .failure(let error):
+            operationError = error.localizedDescription
+            refresh()
+            return false
+        }
+    }
+
     func requestRename(_ folder: URL) {
         guard !libraryUnavailable, !isScanning, !isManagingKeywords, savingNoteIDs.isEmpty else { return }
         let alert = NSAlert()
@@ -1023,13 +1064,45 @@ extension LibraryModel {
         for (url, notes) in changes { queueNoteEdit(notes, for: url) }
     }
 
-    func setAdjustments(_ adjustments: PhotoAdjustments, for urls: [URL], action: String = "Adjust Photo") {
+    func setAdjustments(_ adjustments: PhotoAdjustments, for urls: [URL], action: String = "Adjust Photo", historyGroup: UUID? = nil) {
         guard adjustments.valid, urls.allSatisfy({ noteErrors[$0] == nil }) else { return }
         let edits = Dictionary(uniqueKeysWithValues: Set(urls).map { url in
-            var notes = draft(for: url); notes.adjustments = adjustments
+            var notes = draft(for: url)
+            notes.recordAdjustments(adjustments, action: action, group: historyGroup)
             return (url, notes)
         })
         applyNoteEdits(edits, action: action)
+    }
+
+    func rewriteEditHistory(for file: URL, steps: [UUID], destination: UUID?) -> Bool {
+        guard let root, !libraryUnavailable, !isManagingKeywords, noteErrors[file] == nil,
+              SessionPaths.relative(file, to: root) != nil else { return false }
+        var notes = draft(for: file)
+        do {
+            try notes.rewriteHistory(steps, destination: destination)
+            guard notes != draft(for: file) else { return false }
+            applyNoteEdits([file: notes], action: destination == nil ? "Delete History Step" : "Move History Step")
+            return true
+        } catch {
+            operationError = "Couldn’t update edit history: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func updateHistoryGroup(for file: URL, draft: DevelopHistoryDraft) -> Bool {
+        guard let root, !libraryUnavailable, !isManagingKeywords, noteErrors[file] == nil,
+              SessionPaths.relative(file, to: root) != nil else { return false }
+        var notes = self.draft(for: file)
+        do {
+            try notes.editHistoryGroup(endingAt: draft.step, section: draft.section,
+                                       original: draft.original, updated: draft.adjustments, individualStep: draft.individualStep)
+            guard notes != self.draft(for: file) else { return false }
+            applyNoteEdits([file: notes], action: "Edit History Group")
+            return true
+        } catch {
+            operationError = "Couldn’t edit this history group: \(error.localizedDescription)"
+            return false
+        }
     }
 
     func rotatePhotoClockwise(_ url: URL) {
@@ -1045,6 +1118,13 @@ extension LibraryModel {
             adjustments.crop.flipped.toggle()
         }
         setAdjustments(adjustments, for: [url], action: "Rotate Clockwise")
+    }
+
+    func setPhotoLocation(_ location: PhotoCoordinates?, for file: URL) {
+        guard location?.valid != false, !PhotoScanner.isVideo(file) else { return }
+        var notes = draft(for: file)
+        notes.locationOverride = location
+        applyNoteEdits([file: notes], action: "Set Photo Location")
     }
 
     func rateSelection(_ rating: Int) {

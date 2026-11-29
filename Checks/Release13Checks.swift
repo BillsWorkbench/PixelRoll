@@ -7,6 +7,12 @@ import UniformTypeIdentifiers
     static func run(base: URL) async throws {
         let legacy = try JSONDecoder().decode(PhotoAdjustments.self, from: Data("{}".utf8))
         precondition(legacy.sharpening == 0 && legacy.luminanceNoise == 0 && legacy.colorNoise == 0 && !legacy.hasEdits)
+        precondition(!legacy.enhancedRaw)
+        var enhanced = legacy
+        enhanced.enhancedRaw = true
+        let reopenedEnhanced = try JSONDecoder().decode(PhotoAdjustments.self, from: JSONEncoder().encode(enhanced))
+        precondition(reopenedEnhanced == enhanced && enhanced.hasEdits && enhanced.cacheToken != legacy.cacheToken)
+
         for key in [\PhotoAdjustments.sharpening, \.luminanceNoise, \.colorNoise] {
             for value in [-1.0, Double.infinity, Double.nan, 151] {
                 var bad = PhotoAdjustments(); bad[keyPath: key] = value; precondition(!bad.valid)
@@ -65,6 +71,9 @@ import UniformTypeIdentifiers
             return Double(right - left) / Double(size - 16)
         }
         let baseline = pixels(neutral.image)
+        let enhancedFallback = await renderer.render(photo: file, root: root, fullSize: true, adjustments: enhanced)!
+        precondition(!enhancedFallback.raw9Supported && !enhancedFallback.raw9Active && pixels(enhancedFallback.image) == baseline)
+
         for key in [\PhotoAdjustments.sharpening, \.luminanceNoise, \.colorNoise] {
             var setting = PhotoAdjustments(); setting[keyPath: key] = 100
             let result = await renderer.render(photo: file, root: root, fullSize: true, adjustments: setting)!

@@ -145,7 +145,18 @@ actor PhotoExporter {
         if !keywords.isEmpty { iptc[kCGImagePropertyIPTCKeywords] = keywords }
         result[kCGImagePropertyTIFFDictionary] = tiff
         result[kCGImagePropertyIPTCDictionary] = iptc
-        if options.location, let gps = original[kCGImagePropertyGPSDictionary] { result[kCGImagePropertyGPSDictionary] = gps }
+        if options.location {
+            if let location = item.notes.locationOverride, location.valid {
+                result[kCGImagePropertyGPSDictionary] = [
+                    kCGImagePropertyGPSLatitude: abs(location.latitude),
+                    kCGImagePropertyGPSLatitudeRef: location.latitude < 0 ? "S" : "N",
+                    kCGImagePropertyGPSLongitude: abs(location.longitude),
+                    kCGImagePropertyGPSLongitudeRef: location.longitude < 0 ? "W" : "E"
+                ] as [CFString: Any]
+            } else if let gps = original[kCGImagePropertyGPSDictionary] {
+                result[kCGImagePropertyGPSDictionary] = gps
+            }
+        }
         return result
     }
 }
