@@ -2,10 +2,20 @@ import Foundation
 
 struct PhotoSelection: Sendable {
     var id: URL? {
-        didSet { ids = Set(id.map { [$0] } ?? []); anchor = id }
+        didSet {
+            ids = Set(id.map { [$0] } ?? [])
+            anchor = id
+            if id != nil { intentionallyEmpty = false }
+        }
     }
     private(set) var ids: Set<URL> = []
     private var anchor: URL?
+    private var intentionallyEmpty = false
+
+    nonisolated mutating func clear() {
+        id = nil
+        intentionallyEmpty = true
+    }
 
     nonisolated mutating func select(_ target: URL, in photos: [PhotoFile], extending: Bool = false, toggling: Bool = false) {
         guard photos.contains(where: { $0.id == target }) else { return }
@@ -42,6 +52,7 @@ struct PhotoSelection: Sendable {
     }
 
     nonisolated mutating func synchronize(with photos: [PhotoFile]) {
+        guard !intentionallyEmpty else { return }
         let retained = ids.intersection(photos.map(\.id))
         let oldAnchor = anchor
         let primary = photos.contains(where: { $0.id == id }) ? id : photos.first(where: { retained.contains($0.id) })?.id ?? photos.first?.id
@@ -52,7 +63,10 @@ struct PhotoSelection: Sendable {
 
     nonisolated mutating func move(by offset: Int, in photos: [PhotoFile], extending: Bool = false) {
         guard !photos.isEmpty else { id = nil; return }
-        let index = photos.firstIndex(where: { $0.id == id }) ?? 0
+        guard let index = photos.firstIndex(where: { $0.id == id }) else {
+            id = photos.first?.id
+            return
+        }
         select(photos[min(max(index + offset, 0), photos.count - 1)].id, in: photos, extending: extending)
     }
 }

@@ -413,6 +413,7 @@ final class LibraryModel: ObservableObject {
         beginUserNavigation()
         if !libraryUnavailable { sessionNotice = nil }
         savingSuspended = true
+        if selectedFolder?.path != url.path { selection.clear() }
         searchQuery = ""
         selectedFolder = url
         highlightedFolder = url

@@ -103,7 +103,7 @@ struct DevelopControls: View {
                     }
                     section("Color") { liveAdjustment("Vibrance", key: \.vibrance); liveAdjustment("Saturation", key: \.saturation) }
                     section("Detail", expanded: false) {
-                        if rendered?.raw9Supported == true || values.enhancedRaw {
+                        if rendered?.raw9Supported == true || (!values.enhancedRaw && photo.map { PhotoScanner.rawExtensions.contains($0.url.pathExtension.lowercased()) } == true) {
                             Toggle("Enhanced RAW (RAW 9)", isOn: Binding(get: { values.enhancedRaw }, set: { enabled in
                                 edit("Enhanced RAW") { $0.enhancedRaw = enabled }
                             }))

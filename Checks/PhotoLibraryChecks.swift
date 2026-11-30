@@ -221,8 +221,13 @@ struct Check {
         precondition(model.selectedFolder?.path == root.path && model.photos.count == originalCount)
         model.selectFolder(trip.url)
         precondition(model.photos.count == 1 && model.photos[0].url.lastPathComponent == "Sample.png")
+        precondition(model.selection.id == nil && model.selection.ids.isEmpty)
         model.selectFolder(root)
-        precondition(model.photos.count == originalCount)
+        precondition(model.photos.count == originalCount && model.selection.ids.isEmpty)
+        model.refresh()
+        try await waitForScan(model)
+        precondition(model.selection.ids.isEmpty)
+        print("PASS: changing Library folders clears photo selection and refresh leaves it clear")
         print("PASS: selecting parent restores all descendants; following a photo never overrides browsing scope")
 
         let scopedCanon = cameraFixture("Trip/Nested/Scoped.jpg", maker: "Canon", model: "Canon EOS R6")
@@ -250,6 +255,8 @@ struct Check {
         try await waitForSearch(model)
         precondition(model.photos.count == 1 && model.photos[0].url.lastPathComponent == scopedCanon.url.lastPathComponent,
                      "Search leaked camera matches outside scope or skipped a descendant")
+        precondition(model.selection.ids.isEmpty)
+        model.selection.id = model.photos.first?.id
         precondition(model.selectedFolder?.lastPathComponent == "Trip" && model.highlightedFolder?.lastPathComponent == "Nested")
         model.searchQuery = "Sample.png"
         precondition(model.photos.count == 1 && model.photos[0].url.lastPathComponent == "Sample.png")

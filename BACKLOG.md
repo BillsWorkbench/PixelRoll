@@ -5,6 +5,7 @@
 - [ ] **Low · Library health check.** Report unreadable files and orphaned .fstop sidecars for review without changing any files.
 - [ ] **Low–medium · Import History.** Save a summary of each import with copied, skipped, and failed files, and let the user reopen its destination folders.
 - [ ] **Medium · Edit saved red-eye corrections.** When Red-eye Removal opens, show all saved correction circles on the current photo. Select any circle to move it, resize it, adjust darkening, or remove it.
+- [ ] **Medium · Autofocus point indicator.** Add a toggle to overlay the camera-recorded autofocus point in Library’s single-photo preview and Develop. Start with Nikon NEF MakerNotes and verify placement on a copy of the Nikon D700 sample SHA_7005.NEF, which records primary point E1. Keep the marker aligned through orientation, crop, zoom, and pan. Show the primary point when tracking points are absent.
 - [ ] **Medium · Compare photos side by side.** Show two selected photos with linked zoom and pan to compare focus and detail.
 - [ ] **Medium · Batch capture-date correction.** Preview camera clock or time-zone corrections across a shoot before applying them. Preserve original photo files.
 - [ ] **Medium–high · Photo stacks.** Group RAW+JPEG pairs, bursts, and bracketed exposures under an expandable thumbnail with a selectable representative photo.
@@ -23,7 +24,7 @@ No additional ideas recorded.
 
 ## Completed
 
-- [x] **RAW noise reduction.** Added opt-in Enhanced RAW (RAW 9) in Develop for supported photos. Verified preview and full-resolution rendering on a noisy NEF copy. DNG testing remains additional coverage.
+- [x] **RAW noise reduction.** Enhanced RAW (RAW 9) is the default for supported photos. It handles sharpening and positive Clarity where supported. Verified preview and full-resolution rendering on a noisy NEF copy. DNG testing remains additional coverage.
 
 - [x] **Library Map.** Show photo and folder locations in Apple Maps, switch to Satellite, and place or drag a pin to save a sidecar GPS override. Exports include the location when requested.
 

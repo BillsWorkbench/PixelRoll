@@ -2,11 +2,11 @@
 
 fStop is a native macOS photo and video library and RAW photo editor. It works with folders you manage in Finder and stores edits alongside photos.
 
-## Install fStop 0.19
+## Install fStop 0.20
 
 **Requirements:** An Apple silicon Mac running macOS 15 or later. RAW support depends on the camera formats macOS can decode.
 
-1. Download [fStop-0.19.dmg](https://github.com/BillsWorkbench/fStop/releases/download/v0.19/fStop-0.19.dmg).
+1. Download [fStop-0.20.dmg](https://github.com/BillsWorkbench/fStop/releases/download/v0.20/fStop-0.20.dmg).
 2. Open the disk image and drag **fStop** into **Applications**. If updating, quit the old app first.
 3. Launch **fStop** from **Applications**. Choose your top-level photo library folder to browse its photos and subfolders.
 
@@ -23,7 +23,7 @@ See the [latest release](https://github.com/BillsWorkbench/fStop/releases/latest
 - **Edit History.** In Develop, open the panel beside Before/After. Preview, edit, move, or delete saved steps. Consecutive edits in the same section appear in expandable groups.
 - **Map and folders.** Choose Map in Library to browse pins or set a photo’s location. Right-click a folder to show it on the map or choose **Merge Into…**.
 - **External editors.** Right-click a photo and choose **Open In** for the original or **Open With Edits In** to save and open a full-size TIFF beside it.
-- **Enhanced RAW.** In Develop, open Detail and enable **Enhanced RAW (RAW 9)** on supported photos using macOS 27 or later.
+- **Enhanced RAW.** RAW 9 is on by default for supported photos on macOS 27 or later. In Develop → Detail, turn off Enhanced RAW to use the previous decoder.
 - **Appearance.** Use the Light or Dark button in the toolbar. fStop remembers your choice.
 
 ## Your photos and edits
@@ -32,10 +32,10 @@ fStop saves ratings, keywords, captions, and adjustments in `.fstop` sidecar fil
 
 ## Build from source
 
-Get the [source for fStop 0.19](https://github.com/BillsWorkbench/fStop/tree/v0.19) or clone that version:
+Get the [source for fStop 0.20](https://github.com/BillsWorkbench/fStop/tree/v0.20) or clone that version:
 
 ```sh
-git clone --branch v0.19 https://github.com/BillsWorkbench/fStop.git
+git clone --branch v0.20 https://github.com/BillsWorkbench/fStop.git
 cd fStop
 open fStop.xcodeproj
 ```
@@ -45,5 +45,5 @@ In Xcode, select the **fStop** scheme and choose **Run**.
 ## Backlog and feedback
 
 - [Browse the design references](docs/design/) for the original icon, appearance concept, and style board.
-- [Read BACKLOG.md](https://github.com/BillsWorkbench/fStop/blob/v0.19/BACKLOG.md) for planned features and known issues.
+- [Read BACKLOG.md](https://github.com/BillsWorkbench/fStop/blob/v0.20/BACKLOG.md) for planned features and known issues.
 - [Report an issue](https://github.com/BillsWorkbench/fStop/issues) with your fStop version, macOS version, file format, and steps to reproduce it.

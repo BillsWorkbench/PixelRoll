@@ -42,11 +42,12 @@ struct PhotoInfoPanel: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         if !photo.isVideo && search.isEmpty, let metadata {
+                            let formattedFields = metadata.sections.flatMap(\.fields)
                             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                                 ForEach(Self.primaryFields, id: \.id) { field in
                                     GridRow {
                                         Text(field.label).foregroundStyle(.secondary)
-                                        Text(metadata.allFields.first { $0.id == field.id }?.value ?? "—")
+                                        Text(formattedFields.first { $0.id == field.id }?.value ?? "—")
                                             .textSelection(.enabled)
                                     }
                                 }

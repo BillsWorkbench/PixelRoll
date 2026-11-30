@@ -65,6 +65,10 @@ struct ContentView: View {
             library.restoreSession()
             if !library.searchQuery.isEmpty { library.workspace.showingSearch = true }
         }
+        .onChange(of: library.selectedFolder?.path) { _, _ in
+            mapFocus = nil
+            mapRequest = UUID()
+        }
         .onChange(of: library.root) { _, root in
             if importRequest?.root != root { clearImportReview() }
         }
@@ -902,7 +906,7 @@ private struct PhotoPreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: Request(photo: photo, adjustments: adjustments.visual)) {
             let decoded: CGImage?
-            if adjustments.hasEdits {
+            if adjustments.hasEdits || (adjustments.enhancedRaw && PhotoScanner.rawExtensions.contains(photo.url.pathExtension.lowercased())) {
                 decoded = await DevelopRenderer.shared.render(photo: photo, root: root, fullSize: false, adjustments: adjustments).map(\.image)
             } else { decoded = await PreviewService.shared.image(for: photo.url, root: root) }
             guard !Task.isCancelled else { return }

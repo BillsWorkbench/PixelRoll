@@ -9,7 +9,7 @@ actor AdjustedThumbnailService {
     private let renderer = DevelopRenderer(cachesIntermediates: false)
     private(set) var diskHits = 0
     private(set) var renders = 0
-    private struct Record: Codable { var version = 3; var adjustments: PhotoAdjustments; var image: Data }
+    private struct Record: Codable { var version = 4; var adjustments: PhotoAdjustments; var image: Data }
     init(disk: PhotoDiskCache = .shared) {
         self.disk = disk; memory.countLimit = 160; memory.totalCostLimit = 32 * 1024 * 1024
     }
@@ -24,7 +24,7 @@ actor AdjustedThumbnailService {
         if let cached = memory.object(forKey: photo.url as NSURL), cached.fingerprint == fingerprint, cached.adjustments == values { return cached.image }
         let key = PhotoDiskCache.key(for: photo.url)
         if let data = disk.read(.adjustedThumbnail, key: key, fingerprint: fingerprint),
-           let record = try? JSONDecoder().decode(Record.self, from: data), record.version == 3, record.adjustments == values,
+           let record = try? JSONDecoder().decode(Record.self, from: data), record.version == 4, record.adjustments == values,
            let source = CGImageSourceCreateWithData(record.image as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
             diskHits += 1; remember(image, photo: photo, fingerprint: fingerprint, values: values); return image
         }

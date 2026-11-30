@@ -100,10 +100,21 @@ actor DevelopRenderer {
                 settings.colorNoise = 0
                 histogramSettings.colorNoise = 0
                 if filter.isLuminanceNoiseReductionSupported {
-                    let baseline = min(1, max(0, rawLuminance))
-                    filter.luminanceNoiseReductionAmount = baseline + (1 - baseline) * Float(adjustments.luminanceNoise / 100)
+                    filter.luminanceNoiseReductionAmount = Self.increaseRAWControl(from: rawLuminance, by: adjustments.luminanceNoise / 100)
                     settings.luminanceNoise = 0
                     histogramSettings.luminanceNoise = 0
+                }
+                if filter.isSharpnessSupported {
+                    filter.sharpnessAmount = Float(adjustments.sharpening / 150)
+                    settings.sharpening = 0
+                    histogramSettings.sharpening = 0
+                }
+                if filter.isContrastSupported {
+                    filter.contrastAmount = Float(max(0, adjustments.clarity) / 100)
+                    if adjustments.clarity > 0 {
+                        settings.clarity = 0
+                        histogramSettings.clarity = 0
+                    }
                 }
             }
             guard !Task.isCancelled, let output = filter.outputImage else { return nil }
@@ -181,6 +192,11 @@ actor DevelopRenderer {
         rawTemperature = filter.neutralTemperature
         rawTint = filter.neutralTint
         rawLuminance = filter.luminanceNoiseReductionAmount
+    }
+
+    private static func increaseRAWControl(from defaultAmount: Float, by fraction: Double) -> Float {
+        let baseline = min(1, max(0, defaultAmount))
+        return baseline + (1 - baseline) * Float(fraction)
     }
 
     nonisolated static func adjust(_ input: CIImage, settings s: PhotoAdjustments, raw: Bool) -> CIImage {

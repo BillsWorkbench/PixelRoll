@@ -19,7 +19,7 @@ nonisolated struct PhotoAdjustments: Codable, Equatable, Sendable {
     var vibrance = 0.0
     var saturation = 0.0
     var sharpening = 0.0
-    var enhancedRaw = false
+    var enhancedRaw = true
     var luminanceNoise = 0.0
     var colorNoise = 0.0
     var texture = 0.0
@@ -50,7 +50,9 @@ nonisolated struct PhotoAdjustments: Codable, Equatable, Sendable {
 }
 
 extension PhotoAdjustments {
-    enum CodingKeys: String, CodingKey { case exposure, contrast, highlights, shadows, whites, blacks, whiteBalance, temperature, tint, redGain, greenGain, blueGain, vibrance, saturation, sharpening, enhancedRaw, luminanceNoise, colorNoise, texture, clarity, dehaze, lensProfile, distortion, vignette, redFringe, blueFringe, redEyeSpots, clockwiseTurns, crop, curves, presetID }
+    enum CodingKeys: String, CodingKey { case exposure, contrast, highlights, shadows, whites, blacks, whiteBalance, temperature, tint, redGain, greenGain, blueGain, vibrance, saturation, sharpening, luminanceNoise, colorNoise, texture, clarity, dehaze, lensProfile, distortion, vignette, redFringe, blueFringe, redEyeSpots, clockwiseTurns, crop, curves, presetID
+        case enhancedRaw = "raw9Enabled"
+    }
     nonisolated init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,7 +71,7 @@ extension PhotoAdjustments {
         vibrance = try values.decodeIfPresent(Double.self, forKey: .vibrance) ?? vibrance
         saturation = try values.decodeIfPresent(Double.self, forKey: .saturation) ?? saturation
         sharpening = try values.decodeIfPresent(Double.self, forKey: .sharpening) ?? sharpening
-        enhancedRaw = try values.decodeIfPresent(Bool.self, forKey: .enhancedRaw) ?? false
+        enhancedRaw = try values.decodeIfPresent(Bool.self, forKey: .enhancedRaw) ?? enhancedRaw
         luminanceNoise = try values.decodeIfPresent(Double.self, forKey: .luminanceNoise) ?? luminanceNoise
         colorNoise = try values.decodeIfPresent(Double.self, forKey: .colorNoise) ?? colorNoise
         texture = try values.decodeIfPresent(Double.self, forKey: .texture) ?? texture

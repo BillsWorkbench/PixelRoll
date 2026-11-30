@@ -7,9 +7,9 @@ import UniformTypeIdentifiers
     static func run(base: URL) async throws {
         let legacy = try JSONDecoder().decode(PhotoAdjustments.self, from: Data("{}".utf8))
         precondition(legacy.sharpening == 0 && legacy.luminanceNoise == 0 && legacy.colorNoise == 0 && !legacy.hasEdits)
-        precondition(!legacy.enhancedRaw)
+        precondition(legacy.enhancedRaw)
         var enhanced = legacy
-        enhanced.enhancedRaw = true
+        enhanced.enhancedRaw = false
         let reopenedEnhanced = try JSONDecoder().decode(PhotoAdjustments.self, from: JSONEncoder().encode(enhanced))
         precondition(reopenedEnhanced == enhanced && enhanced.hasEdits && enhanced.cacheToken != legacy.cacheToken)
 
