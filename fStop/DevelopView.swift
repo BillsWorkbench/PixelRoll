@@ -48,7 +48,7 @@ struct DevelopView: View {
                 ZStack {
                     Color(white: 0.09)
                     if let photo, photo.isVideo, let root = library.root, !library.libraryUnavailable {
-                        VideoPreview(photo: photo, root: root).id(photo.id)
+                        VideoPreview(library: library, photo: photo, root: root).id(photo.id)
                     } else if let rendered {
                         DevelopCanvas(image: rendered.image, actualPixels: actualPixels, photoID: photo?.id ?? URL(fileURLWithPath: "/"), crop: !loading && renderedPhoto == photo ? settings.cropDraft : nil, cropChanged: { settings.cropDraft = $0 }, sample: sampleAction(rendered.image), redEyeRadius: settings.correctingRedEye ? settings.redEyeRadius : nil, redEyeDraft: settings.redEyeDraft, changeRedEyeDraft: { settings.redEyeDraft = $0 })
                     }
@@ -219,14 +219,15 @@ struct DevelopView: View {
             else if settings.isPreviewingHistory { Text("History Preview").font(.caption.bold()) }
             Spacer(minLength: 6)
             Button { move(-1) } label: { Image(systemName: "chevron.left") }
-                .disabled(index <= 0).keyboardShortcut(.leftArrow, modifiers: []).help("Previous Photo")
+                .disabled(index <= 0).keyboardShortcut(.leftArrow, modifiers: []).help("Select the previous photo or video (Left Arrow)")
             Button { move(1) } label: { Image(systemName: "chevron.right") }
-                .disabled(index >= library.photos.count - 1).keyboardShortcut(.rightArrow, modifiers: []).help("Next Photo")
+                .disabled(index >= library.photos.count - 1).keyboardShortcut(.rightArrow, modifiers: []).help("Select the next photo or video (Right Arrow)")
             Picker("Zoom", selection: $actualPixels) {
                 Text("Fit").tag(false)
                 Text("100%").tag(true)
             }.pickerStyle(.segmented).labelsHidden().frame(width: 120)
                 .disabled(photo == nil || photo?.isVideo == true || library.libraryUnavailable)
+                .help("Fit the photo to the window or view it at 100% for pixel-level detail")
             Button(settings.before ? "Show After" : "Show Before", systemImage: "rectangle.lefthalf.inset.filled") {
                 settings.historyDraft = nil; settings.historyPreview = nil
                 settings.cropDraft = nil; settings.pickingGray = false; settings.correctingRedEye = false; settings.before.toggle()

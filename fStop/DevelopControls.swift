@@ -7,6 +7,7 @@ struct DevelopControls: View {
     @EnvironmentObject private var settings: DevelopSettings
     @State private var savingPreset = false
     @State private var undoOpen = false
+    @State private var catalogOpen = true
     @State private var historyGroup: UUID?
     @State private var curveChannel = CurveChannel.rgb
     private var values: PhotoAdjustments { settings.historyDraft?.adjustments ?? photo.map { library.draft(for: $0.id).adjustments } ?? PhotoAdjustments() }
@@ -27,6 +28,17 @@ struct DevelopControls: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    DisclosureGroup("Ratings, Keywords & Notes", isExpanded: $catalogOpen) {
+                        if library.selection.ids.count > 1 {
+                            BatchNotesEditor(library: library, scrolls: false)
+                        } else if let photo {
+                            PhotoNotesEditor(library: library, photo: photo).id(photo.id)
+                        } else {
+                            Text("Select a photo or video to add ratings and keywords.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(library.libraryUnavailable || library.isScanning || library.isManagingKeywords)
                     Text(photo.map { library.noteSaveErrors[$0.id] ?? (library.noteDrafts[$0.id] == nil ? "Adjustments saved beside the photo" : "Saving adjustments…") } ?? "Select a photo to edit")
                         .font(.caption).foregroundStyle(.secondary)
                     if let error = settings.error { Text(error).font(.caption).foregroundStyle(.red) }

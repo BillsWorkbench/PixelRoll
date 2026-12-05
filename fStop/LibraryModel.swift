@@ -11,6 +11,35 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var writeAccessURL: URL?
     @Published var notesFilter = NotesFilter() { didSet { applyFilter(); saveSession() } }
     @Published var operationError: String?
+    @Published var requestedVideoSeek: VideoSeekRequest?
+    @Published var showingVisualSearch = false
+    @Published private(set) var visualTargets: [PhotoFile] = []
+    @Published private(set) var visualBusy = false
+    @Published private(set) var visualProgress = 0.0
+    @Published private(set) var visualMessage = ""
+    @Published var voiceSearchNavigation = UUID()
+    @Published var visualUseCurrentView = true
+    @Published private(set) var visualTargetScopeName = "Selected"
+    @Published var visualQuery = ""
+    @Published private(set) var visualHits: [VisualSearchHit] = []
+    @Published private(set) var visualModelsReady = VisualSearchEngine.installed
+    private var visualTask: Task<Void, Never>?
+    @Published var showingKeywordReview = false
+    @Published private(set) var keywordReviewTargets: [PhotoFile] = []
+    @Published private(set) var isGeneratingKeywords = false
+    @Published private(set) var keywordSuggestionMessage = ""
+    private var keywordSuggestionTask: Task<Void, Never>?
+    @Published var showingTranscriptions = false
+    @Published private(set) var transcriptionTargets: [PhotoFile] = []
+    @Published private(set) var transcriptionBatch: [PhotoFile] = []
+    @Published private(set) var isTranscribing = false
+    @Published private(set) var transcriptionProgress = 0.0
+    @Published private(set) var transcriptionCurrent: URL?
+    @Published private(set) var transcriptionMessage = ""
+    @Published private(set) var subtitleExportingIDs: Set<URL> = []
+    private var transcriptionTask: Task<Void, Never>?
+    private var subtitleExportTasks: [URL: Task<Void, Never>] = [:]
+    private var lastTranscriptionPersist = Date.distantPast
     @Published private(set) var isMaintainingCache = false
     @Published private(set) var cacheProgress = 0
     @Published private(set) var cacheTotal = 0
@@ -75,6 +104,7 @@ final class LibraryModel: ObservableObject {
         didSet {
             if oldValue?.path != root?.path, let root {
                 sessionBases = Array(Set([root.path, root.standardizedFileURL.path, FolderRenamer.canonicalMissingPath(root).path]))
+                loadSavedSearches()
             }
         }
     }
@@ -117,9 +147,136 @@ final class LibraryModel: ObservableObject {
     private var didRestore = false
     private var savingSuspended = false
     private static let sessionKey = "fStop.librarySession.v1"
+    private static let recentLibrariesKey = "fStop.recentLibraries.v1"
+    @Published private(set) var recentLibraries: [RecentLibrary] = []
+    @Published private(set) var savedSearches: [SavedLibrarySearch] = []
+    private static let savedSearchesKey = "fStop.savedSearches.v1"
+
+    private var searchLibraryKey: String? { root?.resolvingSymlinksInPath().standardizedFileURL.path }
+    private func loadSavedSearches() {
+        guard let key = searchLibraryKey,
+              let data = (defaults.dictionary(forKey: Self.savedSearchesKey) as? [String: Data])?[key],
+              let saved = try? JSONDecoder().decode([SavedLibrarySearch].self, from: data) else {
+            savedSearches = []; return
+        }
+        savedSearches = saved
+    }
+    private func persistSavedSearches() {
+        guard let key = searchLibraryKey, let data = try? JSONEncoder().encode(savedSearches) else { return }
+        var libraries = defaults.dictionary(forKey: Self.savedSearchesKey) as? [String: Data] ?? [:]
+        libraries[key] = data
+        defaults.set(libraries, forKey: Self.savedSearchesKey)
+    }
+    @discardableResult func saveCurrentSearch(named name: String) -> Bool {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let root, let folder = selectedFolder,
+              !libraryUnavailable, !isScanning, let relative = SessionPaths.relative(folder, to: root) else { return false }
+        savedSearches.append(SavedLibrarySearch(name: title, folder: relative, query: searchQuery,
+            filters: notesFilter, includesSubfolders: includesSubfolders, sort: sortOrder.rawValue, ascending: sortAscending))
+        persistSavedSearches()
+        return true
+    }
+    func renameSavedSearch(_ id: UUID, name: String) {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let index = savedSearches.firstIndex(where: { $0.id == id }) else { return }
+        savedSearches[index].name = title
+        persistSavedSearches()
+    }
+    func deleteSavedSearch(_ id: UUID) {
+        savedSearches.removeAll { $0.id == id }
+        persistSavedSearches()
+    }
+    func runSavedSearch(_ id: UUID) {
+        guard let root, !libraryUnavailable, !isScanning,
+              let saved = savedSearches.first(where: { $0.id == id }),
+              let folder = SessionPaths.resolve(saved.folder, within: root) else { return }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            operationError = "The folder for “\(saved.name)” is unavailable. Reconnect it or choose its new location before saving a replacement search."
+            return
+        }
+        beginUserNavigation()
+        savingSuspended = true
+        selectedFolder = folder; highlightedFolder = folder
+        selection.clear(); scrollAnchor = nil
+        includesSubfolders = saved.includesSubfolders
+        notesFilter = saved.filters
+        searchQuery = saved.query
+        sortOrder = PhotoSortOrder(rawValue: saved.sort) ?? .filename
+        sortAscending = saved.ascending
+        workspace.showingSearch = true
+        workspace.showingFilters = true
+        workspace.showingPreview = false
+        savingSuspended = false
+        applyFilter()
+        if sortOrder == .captureDate { prepareCaptureDates() }
+        saveSession()
+    }
+    var canSwitchLibraries: Bool { savingNoteIDs.isEmpty && !isManagingKeywords && !requestingWriteAccess && !isTranscribing && !isGeneratingKeywords && !visualBusy && subtitleExportingIDs.isEmpty }
+
+    private func rememberLibrary(_ saved: LibrarySession, promote: Bool = false) {
+        guard let path = saved.libraryPath else { return }
+        let id = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        let entry = RecentLibrary(id: id, session: saved)
+        if !promote, let index = recentLibraries.firstIndex(where: { $0.id == id }) {
+            recentLibraries[index] = entry
+        } else {
+            recentLibraries.removeAll { $0.id == id }
+            recentLibraries.insert(entry, at: 0)
+        }
+        recentLibraries = Array(recentLibraries.prefix(12))
+        if let data = try? JSONEncoder().encode(recentLibraries) { defaults.set(data, forKey: Self.recentLibrariesKey) }
+    }
+
+    func switchLibrary(_ entry: RecentLibrary) {
+        guard canSwitchLibraries else { return }
+        if let root, root.resolvingSymlinksInPath().standardizedFileURL.path == entry.id { return }
+        prepareForLibrarySwitch()
+        rememberLibrary(entry.session, promote: true)
+        if let data = try? JSONEncoder().encode(entry.session) { defaults.set(data, forKey: Self.sessionKey) }
+        restoreSavedSession(entry.session)
+    }
+
+    private func prepareForLibrarySwitch() {
+        // Each library keeps its own workspace and pending sidecar journal.
+        saveSession()
+        // A scan may not have restored this library's journal yet.
+        if (!isScanning && pendingWorkspace == nil) || !automaticDraftIDs.isEmpty { persistPendingNotes() }
+        for task in autoSaveTasks.values { task.cancel() }
+        autoSaveTasks.removeAll()
+        automaticDraftIDs.removeAll()
+        noteDrafts.removeAll()
+        draftBases.removeAll()
+        noteSaveErrors.removeAll()
+        savedNotes.removeAll()
+        noteErrors.removeAll()
+        waitingForPhotos.removeAll()
+        retryOnReconnect.removeAll()
+        scanTask?.cancel(); searchTask?.cancel(); sortTask?.cancel(); cacheTask?.cancel()
+        scanGeneration = UUID(); searchGeneration = UUID(); generation = UUID()
+        isScanning = false; isSearching = false; isSorting = false; isRefreshing = false; isMaintainingCache = false
+        cacheNotice = nil
+        savingSuspended = true
+        pendingWorkspace = nil
+        selection = PhotoSelection()
+        photos = []; allPhotos = []; folderTree = nil
+        expandedFolders = []; scrollAnchor = nil
+        captureDates.removeAll(); datedPhotos.removeAll(); knownDirectories.removeAll()
+        writeAccessURL = nil; writeBookmark = nil; renameAccessURL = nil; renameBookmark = nil
+        needsBookmarkReconnect = false; needsWriteAccessRepair = false; writeAccessDeclined = false
+        keywordUndo = []; canUndoKeywords = false
+        undoManager?.removeAllActions()
+        libraryUnavailable = false; sessionNotice = nil
+        recoveryPhoto = nil
+        savingSuspended = false
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        if let data = defaults.data(forKey: Self.recentLibrariesKey),
+           let saved = try? JSONDecoder().decode([RecentLibrary].self, from: data) {
+            recentLibraries = Array(saved.prefix(12))
+        }
         // Retain saved library access, preferences and drafts from earlier builds.
         for name in ["librarySession.v1", "pendingNotes.v1", "thumbnailSize", "sortOrder", "sortAscending", "showFilters"] {
             let key = "fStop." + name
@@ -266,12 +423,13 @@ final class LibraryModel: ObservableObject {
 
     func chooseFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Choose a Photo Folder"
-        panel.message = "Choose your top photo folder once. fStop will browse its subfolders and save ratings, keywords and captions beside photos. Original photos stay unchanged."
+        guard canSwitchLibraries else { return }
+        panel.title = "Open Library"
+        panel.message = "Choose a top-level folder containing your photos or videos. fStop remembers each library and keeps its catalog notes with its files."
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "Open Folder"
+        panel.prompt = "Open Library"
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             self?.open(url)
@@ -279,6 +437,8 @@ final class LibraryModel: ObservableObject {
     }
 
     func open(_ url: URL) {
+        guard canSwitchLibraries else { return }
+        prepareForLibrarySwitch()
         cacheTask?.cancel()
         isMaintainingCache = false
         cacheNotice = nil
@@ -292,6 +452,7 @@ final class LibraryModel: ObservableObject {
         retryOnReconnect.removeAll()
         searchQuery = ""
         notesFilter = NotesFilter()
+        includesSubfolders = true
         writeAccessURL = nil
         writeBookmark = nil
         renameAccessURL = nil
@@ -319,9 +480,14 @@ final class LibraryModel: ObservableObject {
         didRestore = true
         guard let data = defaults.data(forKey: Self.sessionKey),
               let saved = try? JSONDecoder().decode(LibrarySession.self, from: data) else { return }
+        rememberLibrary(saved, promote: true)
+        restoreSavedSession(saved)
+    }
+
+    private func restoreSavedSession(_ saved: LibrarySession) {
         do {
             var stale = false
-            let url = try URL(resolvingBookmarkData: saved.bookmark, options: [.withSecurityScope, .withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale)
+            let url = try URL(resolvingBookmarkData: saved.bookmark, options: [.withSecurityScope, .withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale)
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             bookmark = stale ? try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess], includingResourceValuesForKeys: nil, relativeTo: nil) : saved.bookmark
@@ -441,7 +607,7 @@ final class LibraryModel: ObservableObject {
             if filenameMatches.contains(photo.id) { return true }
             let notes = notes(for: photo.id)
             let path = relativeForWorkspace(photo.url) ?? photo.url.lastPathComponent
-            let text = ([path, notes.caption] + notes.keywords).joined(separator: "\n")
+            let text = path + "\n" + notes.catalogSearchText
             return words.allSatisfy { text.localizedCaseInsensitiveContains($0) }
         }
         photos = PhotoOrdering.sort(searching ? immediate : candidates,
@@ -531,6 +697,7 @@ final class LibraryModel: ObservableObject {
         saved.writeAccessVersion = needsWriteAccessRepair ? nil : 2
         saved.renameBookmark = renameBookmark
         if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: Self.sessionKey) }
+        rememberLibrary(saved)
     }
 
     private func load(_ url: URL, folder: URL, photo: URL?, preservingContent: Bool = false,
@@ -684,6 +851,16 @@ extension LibraryModel {
         }
     }
 
+    func categorizeSelectedVideos(_ role: VideoRole) {
+        guard canEditSelection else { return }
+        let edits = Dictionary(uniqueKeysWithValues: selectedPhotos.filter(\.isVideo).map { photo in
+            var notes = draft(for: photo.id)
+            notes.videoRole = role
+            return (photo.id, notes)
+        })
+        applyNoteEdits(edits, action: "Video Category")
+    }
+
     func editNotes(_ notes: PhotoNotes, for photo: URL) {
         applyNoteEdits([photo: notes], action: "Photo Notes")
     }
@@ -759,6 +936,7 @@ extension LibraryModel {
                 else { self.draftBases[photo] = snapshot }
                 self.noteSaveErrors.removeValue(forKey: photo)
                 self.applyFilter()
+                self.scheduleTranscriptExport(for: photo)
                 if automatically && self.noteDrafts[photo] != nil { self.scheduleAutomaticSave(for: photo) }
             } catch {
                 self?.savingNoteIDs.remove(photo)
@@ -781,7 +959,7 @@ extension LibraryModel {
     }
 
     func mergeFolder(_ source: URL, into destination: URL) async -> Bool {
-        guard let root, !libraryUnavailable, !isScanning, !isManagingKeywords,
+        guard let root, !libraryUnavailable, !isScanning, !isManagingKeywords, !isTranscribing, !visualBusy, !isGeneratingKeywords,
               FolderMerger.canMerge(source: source, into: destination, library: root) else { return false }
         let granted = await withCheckedContinuation { continuation in
             ensureWriteAccess { continuation.resume(returning: $0) }
@@ -816,7 +994,7 @@ extension LibraryModel {
     }
 
     func requestRename(_ folder: URL) {
-        guard !libraryUnavailable, !isScanning, !isManagingKeywords, savingNoteIDs.isEmpty else { return }
+        guard !libraryUnavailable, !isScanning, !isManagingKeywords, !isTranscribing, !visualBusy, !isGeneratingKeywords, savingNoteIDs.isEmpty else { return }
         let alert = NSAlert()
         alert.messageText = "Rename Folder"
         let field = NSTextField(string: folder.lastPathComponent)
@@ -945,7 +1123,7 @@ extension LibraryModel {
     }
 
     func manageKeywords(selected: Set<String>, replacement: String?) {
-        guard !isManagingKeywords, !isScanning, !libraryUnavailable, !selected.isEmpty else { return }
+        guard !isManagingKeywords, !isTranscribing, !isGeneratingKeywords, !visualBusy, !isScanning, !libraryUnavailable, !selected.isEmpty else { return }
         guard !noteDrafts.keys.contains(where: { photo in root.flatMap { SessionPaths.relative(photo, to: $0) } != nil }) && savingNoteIDs.isEmpty else {
             keywordNotice = "Wait for photo notes to finish saving, or resolve the unsaved changes first."
             return
@@ -1059,10 +1237,21 @@ extension LibraryModel {
         beginUserNavigation()
         let previous = Dictionary(uniqueKeysWithValues: changes.keys.map { ($0, draft(for: $0)) })
         undoManager?.registerUndo(withTarget: self) { model in
-            model.applyNoteEdits(previous, action: action)
+            model.restoreNoteEdits(previous, replacing: changes, action: action)
         }
         undoManager?.setActionName(action)
         for (url, notes) in changes { queueNoteEdit(notes, for: url) }
+    }
+
+    private func restoreNoteEdits(_ previous: [URL: PhotoNotes], replacing changes: [URL: PhotoNotes], action: String) {
+        var edits: [URL: PhotoNotes] = [:]
+        for (file, before) in previous {
+            guard let after = changes[file] else { continue }
+            var current = draft(for: file)
+            current.restoreChanges(from: before, replacing: after)
+            edits[file] = current
+        }
+        applyNoteEdits(edits, action: action)
     }
 
     func setAdjustments(_ adjustments: PhotoAdjustments, for urls: [URL], action: String = "Adjust Photo", historyGroup: UUID? = nil) {
@@ -1126,6 +1315,17 @@ extension LibraryModel {
         var notes = draft(for: file)
         notes.locationOverride = location
         applyNoteEdits([file: notes], action: "Set Photo Location")
+    }
+
+    @discardableResult
+    func applyRatingShortcut(_ character: String) -> Bool {
+        guard canEditSelection else { return false }
+        if character == "9" {
+            rejectSelection(true)
+        } else if character.count == 1, let rating = Int(character), (0...5).contains(rating) {
+            rateSelection(rating)
+        } else { return false }
+        return true
     }
 
     func rateSelection(_ rating: Int) {
@@ -1324,5 +1524,385 @@ extension LibraryModel {
         undoManager?.setActionName("Discard Pending Edits")
         autoSaveTasks[url]?.cancel()
         discardDraft(for: url)
+    }
+}
+
+extension LibraryModel {
+    func prepareTranscription(_ files: [PhotoFile]) {
+        if !isTranscribing { transcriptionTargets = files.filter(\.isVideo) }
+        showingTranscriptions = true
+    }
+
+    func beginTranscriptions(_ files: [PhotoFile], language: String, vocabulary: [String], replaceCompleted: Bool) {
+        guard !isTranscribing, !libraryUnavailable, !isScanning, !isManagingKeywords, let root else { return }
+        let targets = files.filter { $0.isVideo && SessionPaths.relative($0.url, to: root) != nil }
+            .reduce(into: [PhotoFile]()) { result, file in if !result.contains(where: { $0.id == file.id }) { result.append(file) } }
+        guard !targets.isEmpty else { return }
+        transcriptionBatch = targets
+        isTranscribing = true
+        transcriptionMessage = "Checking folder access…"
+        transcriptionProgress = 0
+        transcriptionTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.isTranscribing = false
+                self.transcriptionCurrent = nil
+                self.transcriptionTask = nil
+            }
+            let allowed = await withCheckedContinuation { continuation in
+                self.ensureWriteAccess { continuation.resume(returning: $0) }
+            }
+            guard allowed, self.root == root else {
+                self.transcriptionMessage = "Folder access is needed to save .fstop and SRT files."
+                return
+            }
+            for file in targets {
+                self.setTranscriptionJob(file.id, status: .queued, progress: 0, message: "Waiting to transcribe", language: language)
+            }
+            var completed = 0, failed = 0, skipped = 0
+            for (index, file) in targets.enumerated() {
+                if Task.isCancelled {
+                    for remaining in targets[index...] {
+                        self.setTranscriptionJob(remaining.id, status: .cancelled, progress: 0, message: "Cancelled before processing", language: language)
+                    }
+                    self.transcriptionMessage = "Cancelled. \(completed) completed, \(failed) need attention."
+                    return
+                }
+                self.transcriptionCurrent = file.id
+                self.transcriptionProgress = 0
+                let previous = self.draft(for: file.id).transcript
+                if !replaceCompleted, let previous, previous.source == PhotoFingerprint.read(file.url), !previous.cues.isEmpty {
+                    self.retryTranscriptExport(for: file.id)
+                    do {
+                        try await self.flushTranscriptionNotes(for: file.id)
+                        if let error = self.draft(for: file.id).transcript?.subtitleError {
+                            failed += 1
+                            self.setTranscriptionJob(file.id, status: .failed, progress: 1, message: "Transcript kept. " + error, language: language)
+                        } else {
+                            skipped += 1
+                            self.setTranscriptionJob(file.id, status: .skipped, progress: 1, message: "Existing transcript kept; SRT checked", language: language)
+                        }
+                    } catch {
+                        self.setTranscriptionJob(file.id, status: Task.isCancelled ? .cancelled : .failed, progress: 0,
+                                                 message: error.localizedDescription, language: language)
+                        if Task.isCancelled {
+                            if index + 1 < targets.count {
+                                for remaining in targets[(index + 1)...] {
+                                    self.setTranscriptionJob(remaining.id, status: .cancelled, progress: 0, message: "Cancelled before processing", language: language)
+                                }
+                            }
+                            self.transcriptionMessage = "Cancelled. \(completed) completed, \(failed) need attention."
+                            return
+                        }
+                        failed += 1
+                    }
+                    continue
+                }
+                self.setTranscriptionJob(file.id, status: .preparing, progress: 0, message: "Preparing on-device transcription", language: language)
+                do {
+                    try await self.flushTranscriptionNotes(for: file.id)
+                    var transcript = try await LocalTranscriptionEngine.shared.transcribe(video: file.url, root: root, language: language, vocabulary: vocabulary) { [weak self] value, message in
+                        await self?.reportTranscriptionProgress(file.id, value: value, message: message, language: language)
+                    }
+                    try Task.checkCancellation()
+                    if transcript.cues.isEmpty, previous?.cues.isEmpty == false {
+                        skipped += 1
+                        self.setTranscriptionJob(file.id, status: .skipped, progress: 1, message: "No speech detected; existing transcript and SRT kept", language: language)
+                        continue
+                    }
+                    transcript.subtitleDigest = previous?.subtitleDigest
+                    var notes = self.draft(for: file.id)
+                    notes.transcript = transcript
+                    notes.transcriptionJob = VideoTranscriptionJob(status: .complete, progress: 1,
+                        message: transcript.cues.isEmpty ? "No speech detected; no SRT created" : "Transcript complete", language: language)
+                    self.queueNoteEdit(notes, for: file.id)
+                    try await self.flushTranscriptionNotes(for: file.id)
+                    if self.draft(for: file.id).transcript?.subtitleError != nil { failed += 1 }
+                    else { completed += 1 }
+                } catch TranscriptionError.noAudio {
+                    skipped += 1
+                    self.setTranscriptionJob(file.id, status: .skipped, progress: 1, message: "No audio track; no SRT created", language: language)
+                } catch is CancellationError {
+                    self.setTranscriptionJob(file.id, status: .cancelled, progress: self.transcriptionProgress,
+                                             message: "Cancelled; any previous transcript was kept", language: language)
+                    if index + 1 < targets.count {
+                        for remaining in targets[(index + 1)...] {
+                            self.setTranscriptionJob(remaining.id, status: .cancelled, progress: 0, message: "Cancelled before processing", language: language)
+                        }
+                    }
+                    self.transcriptionMessage = "Cancelled. \(completed) completed, \(failed) need attention."
+                    return
+                } catch {
+                    if Task.isCancelled {
+                        self.setTranscriptionJob(file.id, status: .cancelled, progress: self.transcriptionProgress, message: "Cancelled; any previous transcript was kept", language: language)
+                        if index + 1 < targets.count {
+                            for remaining in targets[(index + 1)...] {
+                                self.setTranscriptionJob(remaining.id, status: .cancelled, progress: 0, message: "Cancelled before processing", language: language)
+                            }
+                        }
+                        self.transcriptionMessage = "Cancelled. \(completed) completed, \(failed) need attention."
+                        return
+                    }
+                    failed += 1
+                    self.setTranscriptionJob(file.id, status: .failed, progress: self.transcriptionProgress, message: error.localizedDescription, language: language)
+                }
+            }
+            self.transcriptionMessage = "Finished: \(completed) completed, \(skipped) skipped, \(failed) need attention."
+            self.transcriptionProgress = 1
+        }
+    }
+
+    func cancelTranscriptions() {
+        transcriptionTask?.cancel()
+        transcriptionMessage = "Cancelling…"
+    }
+
+    private func setTranscriptionJob(_ file: URL, status: TranscriptionStatus, progress: Double, message: String, language: String) {
+        var notes = draft(for: file)
+        notes.transcriptionJob = VideoTranscriptionJob(status: status, progress: min(1, max(0, progress)), message: message, language: language)
+        queueNoteEdit(notes, for: file)
+        lastTranscriptionPersist = Date()
+    }
+
+    private func reportTranscriptionProgress(_ file: URL, value: Double, message: String, language: String) {
+        guard !Task.isCancelled else { return }
+        transcriptionProgress = value
+        transcriptionMessage = message
+        if Date().timeIntervalSince(lastTranscriptionPersist) >= 3 {
+            setTranscriptionJob(file, status: value < 0.1 ? .preparing : .transcribing, progress: value, message: message, language: language)
+        }
+    }
+
+    private func flushTranscriptionNotes(for file: URL) async throws {
+        // Use the normal sidecar writer so pending ratings/keywords and conflict handling
+        // remain authoritative. Its completion also starts managed SRT export.
+        for _ in 0..<1200 {
+            try Task.checkCancellation()
+            if let error = noteErrors[file] ?? noteSaveErrors[file] { throw TranscriptionError.save(error) }
+            if noteDrafts[file] == nil && !savingNoteIDs.contains(file) && !subtitleExportingIDs.contains(file) { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw TranscriptionError.save("Saving the transcript timed out. Your draft is kept for retry.")
+    }
+
+    private func scheduleTranscriptExport(for file: URL) {
+        guard subtitleExportTasks[file] == nil, let access = writeAccessURL, let root,
+              let transcript = draft(for: file).transcript, transcript.needsSubtitleExport else { return }
+        subtitleExportingIDs.insert(file)
+        subtitleExportTasks[file] = Task { [weak self] in
+            let attempt = transcript.desiredSubtitleDigest
+            let result: Result<String, Error>
+            do { result = .success(try await TranscriptSubtitleStore.shared.write(transcript, video: file, access: access)) }
+            catch { result = .failure(error) }
+            guard let self else { return }
+            self.subtitleExportTasks.removeValue(forKey: file)
+            self.subtitleExportingIDs.remove(file)
+            guard self.root == root, var current = self.draft(for: file).transcript,
+                  current.source == transcript.source else { return }
+            current.subtitleAttemptDigest = attempt
+            current.subtitleExportRequested = false
+            switch result {
+            case .success(let digest): current.subtitleDigest = digest; current.subtitleError = nil
+            case .failure(let error): current.subtitleError = error.localizedDescription
+            }
+            var notes = self.draft(for: file)
+            notes.transcript = current
+            self.queueNoteEdit(notes, for: file)
+        }
+    }
+
+    func retryTranscriptExport(for file: URL) {
+        guard var transcript = draft(for: file).transcript, !transcript.cues.isEmpty else { return }
+        transcript.subtitleAttemptDigest = nil
+        transcript.subtitleExportRequested = true
+        transcript.subtitleError = nil
+        var notes = draft(for: file); notes.transcript = transcript
+        queueNoteEdit(notes, for: file)
+        scheduleTranscriptExport(for: file)
+    }
+
+    func editTranscriptCue(for file: URL, cue id: UUID, text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.count <= 10_000, !isTranscribing,
+              var transcript = draft(for: file).transcript,
+              let index = transcript.cues.firstIndex(where: { $0.id == id }) else { return }
+        transcript.cues[index].text = clean
+        transcript.subtitleAttemptDigest = nil
+        transcript.subtitleExportRequested = true
+        transcript.subtitleError = nil
+        var notes = draft(for: file); notes.transcript = transcript
+        applyNoteEdits([file: notes], action: "Transcript Correction")
+    }
+}
+
+extension LibraryModel {
+    func prepareKeywordReview(_ files: [PhotoFile]) {
+        keywordReviewTargets = files.filter { $0.isVideo && draft(for: $0.id).transcript?.cues.isEmpty == false }
+        showingKeywordReview = true
+    }
+    func generateKeywordSuggestions(_ files: [PhotoFile]) {
+        guard !isGeneratingKeywords, !isTranscribing, !libraryUnavailable, let root else { return }
+        isGeneratingKeywords = true
+        keywordSuggestionTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.isGeneratingKeywords = false; self.keywordSuggestionTask = nil }
+            var count = 0
+            for file in files {
+                if Task.isCancelled { self.keywordSuggestionMessage = "Cancelled. Existing review decisions were kept."; return }
+                guard self.root == root, let transcript = self.draft(for: file.id).transcript,
+                      transcript.source == PhotoFingerprint.read(file.url), !transcript.cues.isEmpty else { continue }
+                self.keywordSuggestionMessage = "Reading transcript: \(file.url.lastPathComponent)"
+                let current = self.draft(for: file.id)
+                do {
+                    let suggestions = try await KeywordSuggestionService.shared.generate(transcript: transcript, existingKeywords: current.keywords, previous: current.keywordSuggestions)
+                    guard self.root == root, !Task.isCancelled,
+                          self.draft(for: file.id).transcript?.desiredSubtitleDigest == suggestions.transcriptDigest else { continue }
+                    var updated = self.draft(for: file.id)
+                    updated.keywordSuggestions = suggestions
+                    self.queueNoteEdit(updated, for: file.id)
+                    count += suggestions.suggestions.filter { $0.status == .pending }.count
+                } catch { self.keywordSuggestionMessage = error.localizedDescription }
+            }
+            if Task.isCancelled { self.keywordSuggestionMessage = "Cancelled. Existing review decisions were kept."; return }
+            self.keywordSuggestionMessage = "\(count) suggestions ready for review. Keywords are saved only when you approve them."
+        }
+    }
+    func cancelKeywordSuggestions() { keywordSuggestionTask?.cancel() }
+    func reviewKeywordSuggestion(for file: URL, id: UUID, keyword: String?, approve: Bool) {
+        guard !libraryUnavailable, !isManagingKeywords, var set = draft(for: file).keywordSuggestions,
+              let index = set.suggestions.firstIndex(where: { $0.id == id }) else { return }
+        if approve {
+            guard let transcript = draft(for: file).transcript, transcript.desiredSubtitleDigest == set.transcriptDigest,
+                  PhotoFingerprint.read(file) == set.source else {
+                keywordSuggestionMessage = "The transcript or video changed. Refresh its suggestions before approving."; return
+            }
+            let value = (keyword ?? set.suggestions[index].phrase).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, value.count <= 200, !value.contains(","), !value.contains(where: \.isNewline) else {
+                keywordSuggestionMessage = "Enter one keyword without commas or line breaks."; return
+            }
+            set.suggestions[index].status = .approved
+            set.suggestions[index].approvedKeyword = value
+            set.suggestions[index].reviewedAt = Date()
+            var updated = draft(for: file)
+            updated.keywordSuggestions = set
+            updated.keywords = KeywordEditing.normalized(updated.keywords + [value])
+            applyNoteEdits([file: updated], action: "Approve Keyword Suggestion")
+        } else {
+            set.suggestions[index].status = .dismissed
+            set.suggestions[index].reviewedAt = Date()
+            var updated = draft(for: file); updated.keywordSuggestions = set
+            applyNoteEdits([file: updated], action: "Dismiss Keyword Suggestion")
+        }
+    }
+    func showSuggestedKeywordEvidence(file: PhotoFile, seconds: Double) {
+        guard let root, SessionPaths.relative(file.url, to: root) != nil else { return }
+        searchQuery = ""
+        notesFilter = NotesFilter()
+        selectFolder(file.url.deletingLastPathComponent())
+        selection.id = file.id
+        workspace.showingPreview = true
+        requestedVideoSeek = VideoSeekRequest(video: file.id, seconds: seconds)
+        showingKeywordReview = false
+    }
+}
+
+
+extension LibraryModel {
+    func prepareVisualSearch(_ files: [PhotoFile], useCurrentView: Bool = true, scopeName: String = "Selected") {
+        if !visualBusy { visualTargets = files.filter(\.isVideo); visualHits = []; visualUseCurrentView = useCurrentView; visualTargetScopeName = scopeName }
+        showingVisualSearch = true
+    }
+    func installVisualModels() {
+        guard !visualBusy else { return }
+        visualBusy = true; visualProgress = 0
+        visualTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.visualBusy = false; self.visualTask = nil; self.visualModelsReady = VisualSearchEngine.installed }
+            do {
+                try await VisualSearchEngine.shared.install { [self] message in await MainActor.run { self.visualMessage = message } }
+                self.visualMessage = "Models ready. Index your videos to search their pictures."
+            } catch { self.visualMessage = Task.isCancelled ? "Download cancelled. You can retry later." : error.localizedDescription }
+        }
+    }
+    func hasCurrentVisualIndex(_ file: PhotoFile) -> Bool {
+        guard let index = draft(for: file.id).visualIndex else { return false }
+        return index.model == VisualVideoIndex.currentModel && index.source == PhotoFingerprint.read(file.url)
+    }
+    func indexVisualVideos(_ files: [PhotoFile], rebuild: Bool = false) {
+        guard !visualBusy, !isManagingKeywords, !libraryUnavailable, let root, visualModelsReady else { return }
+        let targets = files.filter { $0.isVideo && (rebuild || !hasCurrentVisualIndex($0)) }
+        guard !targets.isEmpty else { visualMessage = "These videos are already indexed."; return }
+        visualBusy = true; visualProgress = 0; visualHits = []
+        visualTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.visualBusy = false; self.visualTask = nil }
+            var completed = 0, failed: [String] = []
+            for (offset, file) in targets.enumerated() {
+                if Task.isCancelled { break }
+                self.visualMessage = "Indexing \(offset + 1) of \(targets.count): \(file.url.lastPathComponent)"
+                do {
+                    let index = try await VisualSearchEngine.shared.index(video: file.url, root: root) { [self] value in
+                        await MainActor.run { self.visualProgress = (Double(offset) + value) / Double(targets.count) }
+                    }
+                    guard !Task.isCancelled, self.root == root, PhotoFingerprint.read(file.url) == index.source else { break }
+                    var notes = self.draft(for: file.id); notes.visualIndex = index
+                    self.queueNoteEdit(notes, for: file.id); completed += 1
+                } catch { if !Task.isCancelled { failed.append("\(file.url.lastPathComponent): \(error.localizedDescription)") } }
+            }
+            self.visualMessage = "\(Task.isCancelled ? "Cancelled. " : "")\(completed) videos indexed. " + (failed.isEmpty ? "Ready to search." : failed.joined(separator: " · "))
+        }
+    }
+    func searchVisualVideos(_ query: String, files: [PhotoFile]) {
+        guard !visualBusy, !libraryUnavailable, let root else { return }
+        let indexed = files.compactMap { file -> (PhotoFile, VisualVideoIndex)? in
+            guard file.isVideo, hasCurrentVisualIndex(file), let index = draft(for: file.id).visualIndex else { return nil }
+            return (file, index)
+        }
+        guard !indexed.isEmpty else { visualMessage = "Index the videos in this scope first."; visualHits = []; return }
+        visualQuery = query
+        visualBusy = true; visualMessage = "Searching video frames…"; visualHits = []
+        visualTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.visualBusy = false; self.visualTask = nil }
+            do {
+                let hits = try await VisualSearchEngine.shared.search(query, files: indexed)
+                guard !Task.isCancelled, self.root == root else { return }
+                self.visualHits = hits
+                self.visualMessage = "\(hits.count) closest frames from \(indexed.count) indexed videos. Matches are approximate; try another description if needed."
+            } catch { self.visualMessage = Task.isCancelled ? "Search cancelled." : error.localizedDescription }
+        }
+    }
+    func clearVisualResults() { visualHits = []; if !visualBusy { visualMessage = "" } }
+    func cancelVisualWork() { visualTask?.cancel() }
+    func openVisualHit(_ hit: VisualSearchHit) {
+        guard hasCurrentVisualIndex(hit.photo) else { visualMessage = "This video changed. Reindex it before opening this result."; return }
+        showingVisualSearch = false
+        showSuggestedKeywordEvidence(file: hit.photo, seconds: hit.seconds)
+    }
+}
+
+
+extension LibraryModel {
+    func performVoiceSearch(_ query: String, kind: FStopVoiceSearchKind) throws {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.count <= 2_000 else { throw FStopVoiceSearchError.unavailable("Give a short description of what you want to find.") }
+        guard let root, !libraryUnavailable, !isScanning else { throw FStopVoiceSearchError.unavailable("Open your library in fStop and wait for it to finish loading.") }
+        guard !visualBusy, !showingTranscriptions, !showingKeywordReview else { throw FStopVoiceSearchError.unavailable("Finish or close the current fStop search or review, then try again.") }
+        switch kind {
+        case .pictures:
+            guard visualModelsReady else { throw FStopVoiceSearchError.unavailable("Download the visual search models in fStop first.") }
+            let videos = allPhotos.filter(\.isVideo)
+            guard videos.contains(where: hasCurrentVisualIndex) else { throw FStopVoiceSearchError.unavailable("Index your videos in fStop's Visual Video Search first.") }
+            prepareVisualSearch(videos, useCurrentView: false, scopeName: "Library")
+            searchVisualVideos(clean, files: videos)
+        case .catalog:
+            showingVisualSearch = false
+            notesFilter = NotesFilter()
+            selectFolder(root)
+            searchQuery = clean
+            workspace.showingSearch = true
+            workspace.showingPreview = false
+        }
+        voiceSearchNavigation = UUID()
     }
 }

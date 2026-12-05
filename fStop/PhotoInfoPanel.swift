@@ -41,6 +41,9 @@ struct PhotoInfoPanel: View {
                     .textFieldStyle(.roundedBorder).padding(.horizontal).padding(.bottom, 12)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
+                        if photo.isVideo && search.isEmpty, let metadata {
+                            VideoMetadataSummary(metadata: metadata)
+                        }
                         if !photo.isVideo && search.isEmpty, let metadata {
                             let formattedFields = metadata.sections.flatMap(\.fields)
                             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {

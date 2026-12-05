@@ -55,6 +55,7 @@ enum ImportChecks {
         let copied = try Data(contentsOf: report.firstImportedPhoto!)
         let original = try Data(contentsOf: url)
         precondition(copied == original)
+        try await VideoExperimentChecks.checkGeneratedVideo(url, root: folder)
         print("PASS: MP4 discovery, playback compatibility, thumbnail, video metadata, catalog sidecar and byte-identical import")
     }
 

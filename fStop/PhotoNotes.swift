@@ -55,14 +55,79 @@ nonisolated struct PhotoCoordinates: Codable, Equatable, Hashable, Sendable {
     var valid: Bool { (-90...90).contains(latitude) && (-180...180).contains(longitude) }
 }
 
+nonisolated enum VideoRole: String, Codable, CaseIterable, Identifiable, Sendable {
+    case unassigned, aRoll, bRoll, published
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .unassigned: "Unassigned"
+        case .aRoll: "A-roll"
+        case .bRoll: "B-roll"
+        case .published: "Published"
+        }
+    }
+}
+
+nonisolated struct VideoTimelineNote: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var seconds: Double
+    var text: String
+    var keywords: [String] = []
+    var valid: Bool { seconds.isFinite && seconds >= 0 && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !keywords.isEmpty) }
+    var searchText: String { ([text] + keywords).joined(separator: "\n") }
+
+    static func timestamp(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max / 2) else { return "00:00" }
+        let total = Int(seconds)
+        if total >= 3600 { return String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60) }
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+}
+
 nonisolated struct PhotoNotes: Codable, Equatable, Sendable {
     var rating = 0
     var flag: PhotoFlag = .none
     var keywords: [String] = []
     var caption = ""
+    var videoRole: VideoRole = .unassigned
+    var timelineNotes: [VideoTimelineNote] = []
+    var transcript: VideoTranscript?
+    var transcriptionJob: VideoTranscriptionJob?
+    var keywordSuggestions: KeywordSuggestionSet?
+    var visualIndex: VisualVideoIndex?
+
+    var catalogValid: Bool { visualIndex?.valid != false && keywordSuggestions?.valid != false && transcript?.valid != false && transcriptionJob?.valid != false && timelineNotes.allSatisfy(\.valid) && Set(timelineNotes.map(\.id)).count == timelineNotes.count }
+    var catalogKeywords: [String] { keywords + timelineNotes.flatMap(\.keywords) }
+    var catalogSearchText: String {
+        ([caption, videoRole == .unassigned ? "" : videoRole.title] + keywords + timelineNotes.map(\.searchText) + [transcript?.text ?? ""]).joined(separator: "\n")
+    }
     var locationOverride: PhotoCoordinates?
     var adjustments = PhotoAdjustments()
     private(set) var editHistory: [DevelopHistoryStep] = []
+
+    // Undo only fields changed by that edit. Background transcription may have
+    // added newer catalog data since a rating, keyword or adjustment was changed.
+    mutating func restoreChanges(from before: PhotoNotes, replacing after: PhotoNotes) {
+        if before.rating != after.rating { rating = before.rating }
+        if before.flag != after.flag { flag = before.flag }
+        if before.keywords != after.keywords { keywords = before.keywords }
+        if before.caption != after.caption { caption = before.caption }
+        if before.keywordSuggestions != after.keywordSuggestions { keywordSuggestions = before.keywordSuggestions }
+        if before.locationOverride != after.locationOverride { locationOverride = before.locationOverride }
+        if before.adjustments != after.adjustments { adjustments = before.adjustments }
+        if before.editHistory != after.editHistory { editHistory = before.editHistory }
+        if before.videoRole != after.videoRole { videoRole = before.videoRole }
+        if before.timelineNotes != after.timelineNotes { timelineNotes = before.timelineNotes }
+        if before.transcript?.cues != after.transcript?.cues,
+           transcript?.generatedAt == after.transcript?.generatedAt {
+            let managedDigest = transcript?.subtitleDigest
+            transcript = before.transcript
+            transcript?.subtitleDigest = managedDigest
+            transcript?.subtitleAttemptDigest = nil
+            transcript?.subtitleExportRequested = true
+            transcript?.subtitleError = nil
+        }
+    }
 
     mutating func recordAdjustments(_ next: PhotoAdjustments, action: String, group: UUID? = nil) {
         guard next != adjustments else { return }
@@ -203,7 +268,7 @@ nonisolated struct PhotoNotes: Codable, Equatable, Sendable {
     }
     var isRejected: Bool { flag == .reject }
     var isPick: Bool { rating > 0 && !isRejected }
-    enum CodingKeys: String, CodingKey { case rating, flag, keywords, caption, adjustments, editHistory, locationOverride }
+    enum CodingKeys: String, CodingKey { case rating, flag, keywords, caption, adjustments, editHistory, locationOverride, videoRole, timelineNotes, transcript, transcriptionJob, keywordSuggestions, visualIndex }
     init(rating: Int = 0, flag: PhotoFlag = .none, keywords: [String] = [], caption: String = "", adjustments: PhotoAdjustments = PhotoAdjustments()) {
         self.rating = rating; self.flag = flag; self.keywords = keywords; self.caption = caption; self.adjustments = adjustments
     }
@@ -213,10 +278,16 @@ nonisolated struct PhotoNotes: Codable, Equatable, Sendable {
         flag = try fields.decode(PhotoFlag.self, forKey: .flag)
         keywords = try fields.decode([String].self, forKey: .keywords)
         caption = try fields.decode(String.self, forKey: .caption)
+        visualIndex = try fields.decodeIfPresent(VisualVideoIndex.self, forKey: .visualIndex)
+        keywordSuggestions = try fields.decodeIfPresent(KeywordSuggestionSet.self, forKey: .keywordSuggestions)
+        transcript = try fields.decodeIfPresent(VideoTranscript.self, forKey: .transcript)
+        transcriptionJob = try fields.decodeIfPresent(VideoTranscriptionJob.self, forKey: .transcriptionJob)
+        videoRole = try fields.decodeIfPresent(VideoRole.self, forKey: .videoRole) ?? .unassigned
+        timelineNotes = try fields.decodeIfPresent([VideoTimelineNote].self, forKey: .timelineNotes) ?? []
         locationOverride = try fields.decodeIfPresent(PhotoCoordinates.self, forKey: .locationOverride)
         adjustments = try fields.decodeIfPresent(PhotoAdjustments.self, forKey: .adjustments) ?? PhotoAdjustments()
         editHistory = try fields.decodeIfPresent([DevelopHistoryStep].self, forKey: .editHistory) ?? []
-        guard adjustments.valid, historyValid, locationOverride?.valid != false else { throw NotesError.invalid }
+        guard adjustments.valid, historyValid, catalogValid, locationOverride?.valid != false else { throw NotesError.invalid }
     }
 
 }
@@ -270,7 +341,7 @@ actor NotesStore {
     func save(_ notes: PhotoNotes, photo: URL, access: URL, expected: Data?) throws -> NotesSnapshot {
         let scoped = access.startAccessingSecurityScopedResource()
         defer { if scoped { access.stopAccessingSecurityScopedResource() } }
-        guard notes.adjustments.valid, notes.historyValid, notes.locationOverride?.valid != false, (0...5).contains(notes.rating), SessionPaths.relative(photo, to: access) != nil,
+        guard notes.adjustments.valid, notes.historyValid, notes.catalogValid, notes.locationOverride?.valid != false, (0...5).contains(notes.rating), SessionPaths.relative(photo, to: access) != nil,
               (try? photo.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
               (try? FileManager.default.destinationOfSymbolicLink(atPath: photo.path)) == nil else { throw NotesError.invalid }
         let current = try Self.read(photo)
@@ -284,6 +355,22 @@ actor NotesStore {
         object["flag"] = notes.flag.rawValue
         object["keywords"] = notes.keywords
         object["caption"] = notes.caption
+        if notes.videoRole != .unassigned || object["videoRole"] != nil { object["videoRole"] = notes.videoRole.rawValue }
+        if !notes.timelineNotes.isEmpty || object["timelineNotes"] != nil {
+            object["timelineNotes"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(notes.timelineNotes))
+        }
+        if let index = notes.visualIndex {
+            object["visualIndex"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(index))
+        } else { object.removeValue(forKey: "visualIndex") }
+        if let suggestions = notes.keywordSuggestions {
+            object["keywordSuggestions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(suggestions))
+        } else { object.removeValue(forKey: "keywordSuggestions") }
+        if let transcript = notes.transcript {
+            object["transcript"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(transcript))
+        } else { object.removeValue(forKey: "transcript") }
+        if let job = notes.transcriptionJob {
+            object["transcriptionJob"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(job))
+        } else { object.removeValue(forKey: "transcriptionJob") }
         object["locationOverride"] = notes.locationOverride.map {
             ["latitude": $0.latitude, "longitude": $0.longitude]
         }
@@ -329,12 +416,14 @@ struct NotesFilter: Codable, Sendable {
     var flag: PhotoFlag?
     var format: PhotoFormatFilter = .all
     var keyword = ""
+    var videoRole: VideoRole?
     var rejectedOnly = false
-    nonisolated var active: Bool { minimumRating > 0 || rejectedOnly || flag != nil || format != .all || !keyword.isEmpty }
+    nonisolated var active: Bool { minimumRating > 0 || rejectedOnly || flag != nil || format != .all || videoRole != nil || !keyword.isEmpty }
     nonisolated func matches(_ photo: PhotoFile, notes: PhotoNotes) -> Bool {
         notes.rating >= minimumRating && (!rejectedOnly || notes.isRejected) &&
         (flag == nil || (flag == .pick ? notes.isPick : flag == .reject ? notes.isRejected : notes.rating == 0 && !notes.isRejected)) && format.matches(photo.url) &&
-        (keyword.isEmpty || notes.keywords.contains { $0.localizedCaseInsensitiveContains(keyword) })
+        (videoRole == nil || (photo.isVideo && notes.videoRole == videoRole)) &&
+        (keyword.isEmpty || notes.catalogKeywords.contains { $0.localizedCaseInsensitiveContains(keyword) })
     }
 }
 

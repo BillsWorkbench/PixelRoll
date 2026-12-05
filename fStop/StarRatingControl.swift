@@ -19,7 +19,7 @@ struct StarRatingControl: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(value) \(value == 1 ? "star" : "stars")")
                 .accessibilityValue(rating == value ? "Selected" : "")
-                .help("\(value) \(value == 1 ? "star" : "stars") — click again to clear")
+                .help(compact ? "Filter by at least \(value) \(value == 1 ? "star" : "stars") — click again to clear" : "\(value) \(value == 1 ? "star" : "stars") (\(value)) — press 0 or click again to clear")
             }
             Divider().frame(height: 18).padding(.horizontal, 3)
             Button {
@@ -33,7 +33,7 @@ struct StarRatingControl: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Reject Photo")
             .accessibilityValue(rejected ? "Rejected" : "Not rejected")
-            .help(rejected ? "Clear rejection" : "Reject photo")
+            .help(rejected ? "Clear rejection" : compact ? "Show rejected items" : "Reject selected photo or video (9)")
         }
     }
 }

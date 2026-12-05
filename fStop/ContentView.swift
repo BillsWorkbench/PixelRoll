@@ -23,6 +23,8 @@ struct ContentView: View {
     @State private var showingKeywords = false
     @State private var showingPendingSaves = false
     @State private var showingCache = false
+    @State private var showingSiriHelp = false
+    @State private var showingSavedSearches = false
     @State private var editingKeyword = false
     @FocusState private var searchFocused: Bool
     @FocusState private var browserFocused: Bool
@@ -58,6 +60,14 @@ struct ContentView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(Color("WorkspaceBackground"))
+        .background {
+            RatingKeyboardShortcuts { character in
+                guard workspace != .importPhotos, !isImporting, !isCheckingImportDuplicates else { return false }
+                return library.applyRatingShortcut(character)
+            }.frame(width: 0, height: 0)
+        }
+        .background(SearchIntentWindow(library: library).frame(width: 0, height: 0))
+        .onChange(of: library.voiceSearchNavigation) { _, _ in workspace = .library }
         .environmentObject(developSettings)
         .task(id: library.root) { await developSettings.load(root: library.root) }
         .task {
@@ -78,6 +88,11 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { developSettings.presetPhoto != nil }, set: { if !$0 { developSettings.presetPhoto = nil } })) {
             if let photo = developSettings.presetPhoto { SavePresetSheet(library: library, photo: photo) }
         }
+        .sheet(isPresented: $showingSiriHelp) { SiriSearchHelp() }
+        .sheet(isPresented: $library.showingVisualSearch) { VisualSearchPanel(library: library) }
+        .sheet(isPresented: $library.showingKeywordReview) { KeywordReviewPanel(library: library) }
+        .sheet(isPresented: $library.showingTranscriptions) { TranscriptionPanel(library: library) }
+        .sheet(isPresented: $showingSavedSearches) { SavedSearchPanel(library: library) }
         .sheet(isPresented: $showingKeywords) { KeywordManager(library: library) }
         .sheet(isPresented: $showingPendingSaves) { PendingSavesPanel(library: library) }
         .sheet(isPresented: $showingCache) { LibraryCachePanel(library: library) }
@@ -89,7 +104,10 @@ struct ContentView: View {
                 ForEach(WorkspaceTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
             }
             .pickerStyle(.segmented).labelsHidden().padding(10)
+            .help("Switch between Import, Library, Develop, and Publish")
             .disabled(isImporting || isCheckingImportDuplicates)
+            Divider()
+            librarySwitcher
             Divider()
             switch workspace {
             case .importPhotos:
@@ -132,6 +150,38 @@ struct ContentView: View {
         .background(Color("WorkspaceChrome"))
     }
 
+    private var librarySwitcher: some View {
+        Menu {
+            Button("Open Another Library…", action: library.chooseFolder)
+                .keyboardShortcut("o", modifiers: .command)
+            if !library.recentLibraries.isEmpty {
+                Divider()
+                ForEach(library.recentLibraries) { entry in
+                    Button {
+                        library.switchLibrary(entry)
+                    } label: {
+                        let current = library.root?.resolvingSymlinksInPath().standardizedFileURL.path == entry.id
+                        Label("\(entry.name) — \(entry.id)", systemImage: current ? "checkmark" : "folder")
+                    }
+                }
+            }
+        } label: {
+            HStack {
+                Image(systemName: "books.vertical")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Switch Library").font(.caption).foregroundStyle(.secondary)
+                    Text(library.root?.lastPathComponent ?? "Open a Library").lineLimit(1).truncationMode(.middle)
+                }
+                Spacer()
+                Image(systemName: "chevron.down").font(.caption)
+            }.padding(.vertical, 4)
+        }
+        .menuStyle(.borderlessButton)
+        .padding(12)
+        .disabled(isImporting || isCheckingImportDuplicates || !library.canSwitchLibraries)
+        .help("Switch between recent libraries or open another photo or video folder")
+    }
+
     private var windowHeader: some View {
         ZStack {
             HStack(spacing: 0) {
@@ -154,14 +204,16 @@ struct ContentView: View {
                 }
                 .accessibilityLabel("Switch to \(appearance.opposite.rawValue) mode")
                 .accessibilityValue(appearance.rawValue)
-                .help("Switch to \(appearance.opposite.rawValue) mode")
+                .toolbarTooltip("Switch to \(appearance.opposite.rawValue) mode")
 
                 if workspace == .library {
                     libraryTools
                 } else if workspace == .develop || workspace == .publish {
                     Button { library.revealInFinder() } label: { Label("Reveal in Finder", systemImage: "folder") }
                         .disabled(selectedPhoto == nil || library.libraryUnavailable)
+                        .toolbarTooltip("Reveal the selected original photo or video in Finder")
                     Button(action: library.chooseFolder) { Label("Open Folder", systemImage: "folder.badge.plus") }
+                        .toolbarTooltip("Open another photo or video library")
                 }
             }
             .labelStyle(.iconOnly)
@@ -172,6 +224,8 @@ struct ContentView: View {
             .background(.regularMaterial, in: Capsule())
         }
         .frame(height: 52)
+        .toolbarTooltipHost()
+        .zIndex(10)
         .background {
             Rectangle().fill(.bar).gesture(WindowDragGesture())
         }
@@ -186,7 +240,7 @@ struct ContentView: View {
             if library.workspace.showingSearch {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search files, cameras, lenses, keywords…", text: Binding(get: { library.searchQuery }, set: { library.beginUserNavigation(); library.searchQuery = $0 }))
+                    TextField("Search files, notes, transcripts, keywords…", text: Binding(get: { library.searchQuery }, set: { library.beginUserNavigation(); library.searchQuery = $0 }))
                         .textFieldStyle(.roundedBorder)
                         .focused($searchFocused)
                         .onKeyPress(.escape) { closeSearch(); return .handled }
@@ -207,6 +261,7 @@ struct ContentView: View {
                             ForEach(LibraryLayout.allCases) { value in Text(value.rawValue).tag(value) }
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        .help("Choose Grid, Bento, or Map to browse this library")
                         .onChange(of: layout) { old, new in
                             if new == .map && old != .map { layoutBeforeMap = old }
                             if new != .map { mapFocus = nil; browserFocused = true }
@@ -214,20 +269,31 @@ struct ContentView: View {
                         Toggle("Subfolders", isOn: $library.includesSubfolders)
                             .toggleStyle(.checkbox).fixedSize()
                             .disabled(library.isScanning || !library.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .help("Include photos in subfolders")
+                            .help("Include photos and videos from subfolders")
                         Picker("Sort", selection: $library.sortOrder) {
                             ForEach(PhotoSortOrder.allCases) { order in Text(order.title).tag(order) }
                         }.labelsHidden().frame(width: 125).accessibilityLabel("Sort")
+                        .help("Choose how photos and videos are sorted")
                         Button { library.sortAscending.toggle() } label: {
                             Image(systemName: library.sortAscending ? "arrow.up" : "arrow.down")
                         }.help(library.sortAscending ? "Ascending — click for descending" : "Descending — click for ascending")
                     }
                     .frame(height: 28)
                     HStack(spacing: 8) {
+                        Menu {
+                            ForEach(library.savedSearches) { saved in
+                                Button(saved.name) { library.runSavedSearch(saved.id) }
+                            }
+                            if !library.savedSearches.isEmpty { Divider() }
+                            Button("Save or Manage Searches…") { showingSavedSearches = true }
+                        } label: { Label("Saved Searches", systemImage: "bookmark") }
+                        .fixedSize()
+                        .help("Save this folder, search, and filters, or reopen a saved search")
                         Spacer()
                         Image(systemName: "square.grid.2x2").foregroundStyle(.secondary)
                         Slider(value: $library.thumbnailSize, in: 120...300, step: 20)
                             .frame(width: 85).accessibilityLabel("Thumbnail Size")
+                            .help("Make library thumbnails smaller or larger")
                         ProgressView().controlSize(.mini).frame(width: 12)
                             .opacity(library.isScanning || library.isSearching || library.isSorting || library.isMaintainingCache ? 1 : 0)
                             .help(library.isSearching ? "Searching metadata: \(library.searchedCount) of \(library.searchTotal)" : library.isSorting ? "Reading dates: \(library.datedCount) of \(library.dateTotal)" : "Updating library")
@@ -276,7 +342,7 @@ struct ContentView: View {
                     ContentUnavailableView(
                         !library.searchQuery.isEmpty ? (library.isSearching ? "Searching Library…" : "No Matching Items") : (library.unreadableItems > 0 ? "Folder Couldn’t Be Fully Read" : "No Photos or Videos Found"),
                         systemImage: "photo.on.rectangle.angled",
-                        description: Text(library.isSearching ? "Camera and other metadata matches will appear as photos are checked." : !library.searchQuery.isEmpty ? "Try a filename, folder, camera, lens, keyword, or caption. Search includes this folder and its subfolders." : library.unreadableItems > 0
+                        description: Text(library.isSearching ? "Camera and other metadata matches will appear as photos are checked." : !library.searchQuery.isEmpty ? "Try a filename, folder, camera, lens, keyword, caption, timeline note, or spoken words. Search includes this folder and its subfolders." : library.unreadableItems > 0
                                           ? "Check folder access permissions and try Refresh."
                                           : "Choose another folder or enable Include Subfolders.")
                     )
@@ -286,8 +352,7 @@ struct ContentView: View {
                         let rows = layout == .bento ? bentoRows(width: geometry.size.width) : []
                         ZStack {
                             if library.workspace.showingPreview, let photo = selectedPhoto, photo.isVideo {
-                                VideoPreview(photo: photo, root: root)
-                                    .contextMenu { ExternalEditorMenu(library: library, file: photo.url) }
+                                VideoPreview(library: library, photo: photo, root: root)
                                     .id(photo.id)
                             } else if library.workspace.showingPreview, let photo = selectedPhoto {
                                 PhotoPreview(photo: photo, root: root, adjustments: library.draft(for: photo.id).adjustments) {
@@ -317,13 +382,12 @@ struct ContentView: View {
                         .onKeyPress(.rightArrow, phases: .down) { key in move(1, extending: key.modifiers.contains(.shift)); return .handled }
                         .onKeyPress(.upArrow, phases: .down) { key in move(library.workspace.showingPreview ? -1 : verticalOffset(up: true, width: geometry.size.width, rows: rows), extending: key.modifiers.contains(.shift)); return .handled }
                         .onKeyPress(.downArrow, phases: .down) { key in move(library.workspace.showingPreview ? 1 : verticalOffset(up: false, width: geometry.size.width, rows: rows), extending: key.modifiers.contains(.shift)); return .handled }
-                        .onKeyPress(characters: CharacterSet(charactersIn: "012345xXaA")) { key in
+                        .onKeyPress(characters: CharacterSet(charactersIn: "xXaA")) { key in
                             if key.modifiers.contains(.command), key.characters.lowercased() == "a" {
                                 library.selection.selectAll(in: library.photos)
                                 return .handled
                             }
                             guard key.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
-                            if let rating = Int(key.characters) { library.rateSelection(rating); return .handled }
                             if key.characters.lowercased() == "x" {
                                 library.rejectSelection(!library.selectedPhotos.allSatisfy { library.draft(for: $0.id).isRejected })
                                 return .handled
@@ -353,8 +417,8 @@ struct ContentView: View {
                             Button("\(library.currentPendingIDs.count) unsaved") { showingPendingSaves = true }
                                 .buttonStyle(.link).help("Review unsaved changes across this library")
                         }
-                        let previewHint = selectedPhoto?.isVideo == true ? "Esc: library · Use player controls to play or seek" : "Scroll: zoom · Wheel drag: pan · Double-click or Esc: library"
-                        Text(library.workspace.showingPreview ? previewHint : "0–5: rate · X: reject · Space: preview")
+                        let previewHint = selectedPhoto?.isVideo == true ? "0–5: rate · 9: reject · Esc: library" : "0–5: rate · 9: reject · Scroll: zoom · Esc: library"
+                        Text(library.workspace.showingPreview ? previewHint : "0–5: rate · 9: reject · Space: preview")
                             .foregroundStyle(.secondary)
                     }
                     .font(.caption)
@@ -399,7 +463,7 @@ struct ContentView: View {
         }
         .keyboardShortcut("f", modifiers: .command)
         .disabled(library.root == nil || library.isScanning)
-        .help("Search files and metadata in the selected folder and its subfolders (Command-F)")
+        .toolbarTooltip("Search filenames, notes, transcripts, keywords, and metadata in this folder and its subfolders (Command-F)")
         if !library.photos.isEmpty && !library.isScanning {
             Button {
                 library.workspace.showingPreview.toggle()
@@ -407,55 +471,70 @@ struct ContentView: View {
             } label: {
                 Label(library.workspace.showingPreview ? "Show Library" : "Show Preview", systemImage: library.workspace.showingPreview ? "square.grid.2x2" : "photo")
             }
-            .help(library.workspace.showingPreview ? "Return to the library layout (Escape)" : "Preview selected item (Space)")
+            .toolbarTooltip(library.workspace.showingPreview ? "Return to the library layout (Escape)" : "Preview selected item (Space)")
             Button { move(-1); browserFocused = true } label: {
-                Label("Previous Photo", systemImage: "chevron.left")
+                Label("Previous Item", systemImage: "chevron.left")
             }
             .disabled(selectedIndex <= 0)
+            .toolbarTooltip("Select the previous photo or video (Left Arrow)")
             Button { move(1); browserFocused = true } label: {
-                Label("Next Photo", systemImage: "chevron.right")
+                Label("Next Item", systemImage: "chevron.right")
             }
             .disabled(selectedIndex >= library.photos.count - 1)
+            .toolbarTooltip("Select the next photo or video (Right Arrow)")
         }
         Button { library.workspace.showingFilters.toggle(); editingKeyword = false; browserFocused = true } label: {
             Label(library.workspace.showingFilters ? "Hide Filters" : "Show Filters", systemImage: library.notesFilter.active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
-        .help(library.notesFilter.active ? "Filters are active. Show or hide the filter bar." : "Show or hide the filter bar")
+        .toolbarTooltip(library.notesFilter.active ? "Filters are active. Show or hide the filter bar." : "Show or hide the filter bar")
         Button { showingPendingSaves = true } label: {
             Label("Unsaved Changes (\(library.currentPendingIDs.count))", systemImage: library.currentPendingIDs.isEmpty ? "checkmark.circle" : "exclamationmark.circle.fill")
-        }.help(library.currentPendingIDs.isEmpty ? "All changes saved — view save status" : "Review and retry unsaved changes across the library")
+        }.toolbarTooltip(library.currentPendingIDs.isEmpty ? "All changes saved — view save status" : "Review and retry unsaved changes across the library")
         .disabled(library.root == nil)
+        Button { library.prepareTranscription(library.selectedPhotos.filter(\.isVideo)) } label: {
+            Label(library.isTranscribing ? "Transcription Progress" : "Transcribe Videos", systemImage: "text.bubble")
+        }
+        .disabled(library.root == nil || library.libraryUnavailable)
+        .toolbarTooltip(library.isTranscribing ? "View transcription progress or cancel the batch" : "Transcribe selected videos or videos in the current view and create SRT captions")
+        Menu {
+            Button("Visual Video Search…") { library.prepareVisualSearch(library.selectedPhotos) }
+            Button("Search with Siri…") { showingSiriHelp = true }
+            Button("Suggested Keywords…") { library.prepareKeywordReview(library.selectedPhotos) }
+        } label: { Label("Video Search and Keywords", systemImage: "sparkle.magnifyingglass") }
+        .disabled(library.root == nil || library.libraryUnavailable)
+        .toolbarTooltip("Search video pictures or review keywords suggested from transcripts")
         Button { showingCache = true } label: { Label("Library Cache", systemImage: "internaldrive") }
-            .help("View cache size, clear cached data, or rebuild the library index")
+            .toolbarTooltip("View cache size, clear cached data, or rebuild the library index")
         Button { showingKeywords = true } label: {
             Label("Manage Keywords", systemImage: "tag")
         }
         .disabled(library.root == nil || library.libraryUnavailable)
-        .help("Rename, merge, or delete saved fStop keywords across this library")
+        .toolbarTooltip("Rename, merge, or delete saved fStop keywords across this library")
         Button {
             library.workspace.showingInformation.toggle()
         } label: {
             Label(library.workspace.showingInformation ? "Hide Photo Information" : "Show Photo Information", systemImage: "info.circle")
         }
         .keyboardShortcut("i", modifiers: [.command, .option])
-        .help("Show or hide photo information (Option-Command-I)")
+        .toolbarTooltip("Show or hide information, notes, and keywords for the selected photo or video (Option-Command-I)")
         Button { library.revealInFinder() } label: {
             Label("Reveal in Finder", systemImage: "folder.badge.questionmark")
         }
         .keyboardShortcut("r", modifiers: [.command, .shift])
         .disabled(selectedPhoto == nil || library.libraryUnavailable)
-        .help("Reveal selected original in Finder (Shift-Command-R)")
+        .toolbarTooltip("Reveal selected original in Finder (Shift-Command-R)")
         Button { workspace = .importPhotos } label: {
             Label("Import Workspace", systemImage: "square.and.arrow.down")
         }
         .keyboardShortcut("i", modifiers: [.command, .shift])
-        .help("Open Import")
+        .toolbarTooltip("Open Import to copy photos and videos into this library (Shift-Command-I)")
         Button(action: library.chooseFolder) { Label("Open Folder", systemImage: "folder.badge.plus") }
             .keyboardShortcut("o", modifiers: .command)
-            .help("Open a photo folder")
+            .toolbarTooltip("Open another photo or video library (Command-O)")
+            .disabled(!library.canSwitchLibraries)
         Button(action: library.refresh) { Label("Refresh", systemImage: "arrow.clockwise") }
             .disabled(library.root == nil || library.isScanning)
-            .help("Scan this folder again")
+            .toolbarTooltip("Refresh the library to find added files and updated sidecar notes")
     }
 
     private func chooseImportFolder() {
@@ -756,6 +835,16 @@ private struct PhotoGridItem: View, Equatable {
             .accessibilityAction { select(NSEvent.modifierFlags) }
             .accessibilityAction(named: Text("Open Preview"), open)
             .contextMenu {
+                if photo.isVideo {
+                    Button("Visual Video Search…") { library.prepareVisualSearch([photo]) }
+                    Button("Transcribe Video…") { library.prepareTranscription([photo]) }
+                    Button("Suggested Keywords…") { library.prepareKeywordReview([photo]) }
+                        .disabled(library.draft(for: photo.id).transcript?.cues.isEmpty != false)
+                    if library.selectedPhotos.filter(\.isVideo).count > 1 {
+                        Button("Transcribe Selected Videos…") { library.prepareTranscription(library.selectedPhotos) }
+                    }
+                    Divider()
+                }
                 ExternalEditorMenu(library: library, file: photo.url)
                 Button("Select All", action: selectAll)
                 Button("Reveal in Finder", action: reveal)

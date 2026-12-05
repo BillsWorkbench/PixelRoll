@@ -37,17 +37,45 @@ actor MetadataService {
         }
         if PhotoScanner.isVideo(url) {
             let asset = AVURLAsset(url: url)
+            var video: [MetadataField] = []
+            var audio: [MetadataField] = []
             if let duration = try? await asset.load(.duration), duration.seconds.isFinite, duration.seconds >= 0 {
-                file.append(MetadataField(id: "video.duration", label: "Duration",
-                                          value: Duration.seconds(duration.seconds).formatted(.time(pattern: .minuteSecond))))
+                video.append(MetadataField(id: "video.duration", label: "Duration", value: VideoTimelineNote.timestamp(duration.seconds)))
             }
-            if let tracks = try? await asset.loadTracks(withMediaType: .video), let track = tracks.first,
-               let size = try? await track.load(.naturalSize), let transform = try? await track.load(.preferredTransform) {
-                let dimensions = size.applying(transform)
-                file.append(MetadataField(id: "file.dimensions", label: "Dimensions",
-                                          value: "\(Double(abs(dimensions.width)).formatted(.number.precision(.fractionLength(0)))) × \(Double(abs(dimensions.height)).formatted(.number.precision(.fractionLength(0)))) pixels"))
+            let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
+            if let track = videoTracks.first {
+                if let size = try? await track.load(.naturalSize), let transform = try? await track.load(.preferredTransform) {
+                    let dimensions = size.applying(transform)
+                    if dimensions.width.isFinite, dimensions.height.isFinite,
+                       abs(dimensions.width) < 1_000_000, abs(dimensions.height) < 1_000_000 {
+                        video.append(MetadataField(id: "file.dimensions", label: "Resolution",
+                            value: "\(Int(abs(dimensions.width).rounded())) × \(Int(abs(dimensions.height).rounded())) pixels"))
+                    }
+                }
+                if let fps = try? await track.load(.nominalFrameRate), fps.isFinite, fps > 0 {
+                    video.append(MetadataField(id: "video.frameRate", label: "Frame Rate", value: Self.decimal(Double(fps)) + " fps (nominal)"))
+                }
+                if let formats = try? await track.load(.formatDescriptions), let format = formats.first {
+                    video.append(MetadataField(id: "video.codec", label: "Video Codec", value: Self.codecName(CMFormatDescriptionGetMediaSubType(format))))
+                }
+                if let rate = try? await track.load(.estimatedDataRate), rate.isFinite, rate > 0 {
+                    video.append(MetadataField(id: "video.bitrate", label: "Video Bit Rate", value: Self.decimal(Double(rate) / 1_000_000) + " Mb/s"))
+                }
             }
-            return PhotoMetadata(sections: [MetadataSection(title: "Video File", fields: file)], allFields: file, notice: nil)
+            let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+            audio.append(MetadataField(id: "audio.tracks", label: "Audio Tracks", value: audioTracks.isEmpty ? "No audio track" : String(audioTracks.count)))
+            for (index, track) in audioTracks.enumerated() {
+                guard let formats = try? await track.load(.formatDescriptions), let format = formats.first else { continue }
+                let prefix = audioTracks.count > 1 ? "Track \(index + 1) " : ""
+                audio.append(MetadataField(id: "audio.\(index).codec", label: prefix + "Audio Codec", value: Self.codecName(CMFormatDescriptionGetMediaSubType(format))))
+                if let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee {
+                    audio.append(MetadataField(id: "audio.\(index).channels", label: prefix + "Channels", value: String(description.mChannelsPerFrame)))
+                    audio.append(MetadataField(id: "audio.\(index).sampleRate", label: prefix + "Sample Rate", value: Self.decimal(description.mSampleRate / 1000) + " kHz"))
+                }
+            }
+            let sections = [MetadataSection(title: "Video", fields: video), MetadataSection(title: "Audio", fields: audio), MetadataSection(title: "File", fields: file)]
+            return PhotoMetadata(sections: sections, allFields: video + audio + file,
+                notice: videoTracks.isEmpty ? "Video details couldn’t be read. File details and catalog notes remain available." : nil)
         }
         guard !Task.isCancelled,
               let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -129,6 +157,26 @@ actor MetadataService {
             }
         }
         return PhotoMetadata(sections: sections, allFields: file + Self.flatten(properties) + xmpFields, notice: nil)
+    }
+
+    nonisolated static func codecName(_ value: FourCharCode) -> String {
+        let bytes = [UInt8((value >> 24) & 255), UInt8((value >> 16) & 255), UInt8((value >> 8) & 255), UInt8(value & 255)]
+        let code = String(bytes: bytes, encoding: .ascii) ?? String(format: "0x%08X", value)
+        switch code {
+        case "avc1", "avc3": return "H.264"
+        case "hvc1", "hev1": return "HEVC (H.265)"
+        case "apch": return "Apple ProRes 422 HQ"
+        case "apcn": return "Apple ProRes 422"
+        case "apcs": return "Apple ProRes 422 LT"
+        case "apco": return "Apple ProRes 422 Proxy"
+        case "ap4h": return "Apple ProRes 4444"
+        case "ap4x": return "Apple ProRes 4444 XQ"
+        case "aac ": return "AAC"
+        case "lpcm": return "Linear PCM"
+        case "ac-3": return "Dolby AC-3"
+        case "ec-3": return "Dolby E-AC-3"
+        default: return code.trimmingCharacters(in: .whitespaces)
+        }
     }
 
     nonisolated static func decimal(_ value: Double) -> String {

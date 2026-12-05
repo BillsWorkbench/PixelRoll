@@ -823,6 +823,14 @@ struct Check {
         }
         print("PASS: Bento packs consecutive portraits together, preserves order and aspect ratios, and fits the available width")
         try await ImportChecks.run(base: base, image: image)
+        try await VideoCatalogChecks.run(base: base)
+        try await LibrarySwitchChecks.run(base: base)
+        try await RatingShortcutChecks.run(base: base)
+        try await VideoExperimentChecks.run(base: base)
+        try await TranscriptionChecks.run(base: base)
+        try await KeywordVisualChecks.run(base: base)
+        try await SiriSearchChecks.run(base: base)
+        try await VideoExperimentChecks.runRealLibrary()
 
     }
 }

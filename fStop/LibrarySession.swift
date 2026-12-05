@@ -58,3 +58,9 @@ enum PhotoSearch {
         }
     }
 }
+
+struct RecentLibrary: Codable, Identifiable, Sendable {
+    let id: String
+    var session: LibrarySession
+    var name: String { URL(fileURLWithPath: id).lastPathComponent }
+}

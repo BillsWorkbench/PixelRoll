@@ -18,11 +18,16 @@ struct PhotoNotesEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("fStop Notes").font(.headline)
+            Text(photo.isVideo ? "Video Details" : "fStop Notes").font(.headline)
             if let error = library.noteErrors[photo.id] {
                 Text(error).font(.caption).foregroundStyle(.red)
                 Button("Refresh Sidecar", action: library.refresh)
             } else {
+                if photo.isVideo {
+                    Picker("Video category", selection: Binding(get: { draft.videoRole }, set: { role in update { $0.videoRole = role } })) {
+                        ForEach(VideoRole.allCases) { role in Text(role.title).tag(role) }
+                    }
+                }
                 StarRatingControl(
                     rating: Binding(get: { draft.rating }, set: { value in update { $0.rating = value; if value > 0 { $0.flag = .none } } }),
                     rejected: Binding(get: { draft.isRejected }, set: { value in update { $0.flag = value ? .reject : .none; if value { $0.rating = 0 } } })
@@ -35,16 +40,20 @@ struct PhotoNotesEditor: View {
                             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
                         update { $0.keywords = words }
                     }
+                if photo.isVideo && draft.transcript?.cues.isEmpty == false {
+                    Button("Suggested Keywords…", systemImage: "sparkles") { library.prepareKeywordReview([photo]) }
+                        .help("Review keyword suggestions from this video's transcript before saving")
+                }
                 Text(photo.isVideo ? "Notes" : "Caption").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $caption).font(.callout).frame(minHeight: 65, maxHeight: 120)
                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(.quaternary))
-                    .accessibilityLabel("fStop Caption")
+                    .accessibilityLabel(photo.isVideo ? "Video notes" : "fStop Caption")
                     .onChange(of: caption) { _, text in update { $0.caption = text } }
                 if let error = library.noteSaveErrors[photo.id] {
                     Text(error).font(.caption).foregroundStyle(.red)
                     Button("Retry Saving") { library.retryAutomaticSave(for: photo.id) }
                 }
-                Text(library.noteSaveErrors[photo.id] != nil ? "Not saved · your changes are kept for retry" : library.noteDrafts[photo.id] == nil ? "Saved automatically beside the photo · original unchanged" : "Saving your changes…")
+                Text(library.noteSaveErrors[photo.id] != nil ? "Not saved · your changes are kept for retry" : library.noteDrafts[photo.id] == nil ? "Saved automatically beside the file · original unchanged" : "Saving your changes…")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

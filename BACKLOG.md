@@ -12,7 +12,8 @@
 - [ ] **High · Adjustment brushes in Develop.** Use Aperture 3 as a workflow reference for painting local adjustments such as exposure, contrast, saturation, and sharpness directly onto a photo. Include brush size, softness, and strength, plus erase mode and a mask overlay. Support multiple editable masks per photo, save them in the .fstop sidecar, and include their effects in previews and exports. Integrate brush edits with Develop edit history when available.
 - [ ] **High · Develop edit history.** Add an Edit History toggle immediately to the right of the Before/After button in Develop. When enabled, open a right-hand panel with a scrollable list of edits. Selecting an entry previews the image with that edit and every preceding edit applied. Save the ordered edit history with the photo in its .fstop sidecar. Always apply edits in the saved order for previews and final output. Reordering or removing a step updates the saved sequence and the rendered image. When opening a sidecar that predates edit history, use its existing adjustments as the starting state. Saved history, step previews, drag and keyboard reordering, and removal are implemented. Reordering reapplies adjustment values in the saved sequence. Consecutive edits from a Develop section appear in expandable groups. Use the group pencil to edit with that section’s controls. Reordering the rendering stages themselves remains open.
 - [ ] **High · Panorama stitching.** Create a panorama from selected overlapping photos. Align images, compensate for exposure differences, blend seams, and preview the result before saving. Preserve the input photos. Support horizontal and vertical sets.
-- [ ] **Highest · AI video cataloging and timestamped search.** Generate timestamped speech transcripts and visual descriptions of scenes. Make both searchable alongside video notes and ratings. Show matching timestamps with transcript or scene snippets. Selecting a result should open the player at the matching moment so the user can review the footage. This builds on video playback and seeking. Processing location and model choice are open decisions.
+- [ ] **Highest · AI video cataloging and timestamped search.** Generate timestamped speech transcripts and visual descriptions of scenes. Make both searchable alongside video notes and ratings. Show matching timestamps with transcript or scene snippets. Selecting a result should open the player at the matching moment so the user can review the footage. This builds on video playback and seeking. Local speech transcription and timed transcript search are implemented with Apple SpeechTranscriber. Reviewable transcript keyword suggestions and local CLIP visual frame search are also implemented. Generated scene descriptions remain open.
+- [ ] **After AI video · On-device photo tagging, captions, and search.** Prototype MobileCLIP2-S0 for thumbnail-based search and suggested tags, and SmolVLM2 500M for photo captions. Keep indexing local, let users review suggestions before saving them to .fstop sidecars, and measure search quality and peak memory on Apple silicon.
 
 ## Known issues
 
@@ -23,6 +24,18 @@ No open issues recorded.
 No additional ideas recorded.
 
 ## Completed
+
+- [x] **Siri search actions for Mac.** Add custom-shortcut actions for local visual descriptions and catalog words. Route to the current library/window, search across folders, and provide setup help in the video search toolbar menu. Spoken Siri invocation requires the user's one-time shortcut and Siri setup.
+
+- [x] **Reviewable video keywords and local visual search.** Suggest transcript phrases with timed evidence; approve/edit/dismiss without automatic tagging. Index video frames in `.fstop`, search visible content locally, and open matching timestamps.
+
+- [x] **Local video transcription and batch SRT captions.** Transcribe selected/current-view videos on device, save same-basename UTF-8 SRT captions beside each video for Camtasia/YouTube, and retain transcript text/timing/corrections/job details in .fstop. Search spoken words, seek by transcript timestamp, correct text, update managed captions, cancel batches, and keep prior completed transcripts by default.
+
+- [x] **Saved searches and visual video review.** Save episode-folder searches with filters and sort order; reopen, rename, or delete them per library. Show a draggable sampled-frame timeline and expanded video/audio metadata. Verified against the 12-video test library.
+
+- [x] **Switch libraries.** Open another photo or video library from a persistent sidebar menu, reopen recent libraries with their own workspace, and retain pending sidecar changes across switching and relaunch.
+
+- [x] **Manual video cataloging and timeline notes.** Categorize A-roll, B-roll, and Published videos individually or in batches. Scrub footage, add/edit/delete timestamped notes and keywords, search clip and timeline notes, and jump to matching moments. Save catalog data in existing .fstop sidecars while preserving original videos. Transcription and automatic scene descriptions remain planned.
 
 - [x] **RAW noise reduction.** Enhanced RAW (RAW 9) is the default for supported photos. It handles sharpening and positive Clarity where supported. Verified preview and full-resolution rendering on a noisy NEF copy. DNG testing remains additional coverage.
 
