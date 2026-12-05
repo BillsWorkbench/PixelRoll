@@ -77,18 +77,20 @@ import UniformTypeIdentifiers
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
         try data.write(to: outside.appendingPathComponent("Outside.mov"))
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("LinkedFolder"), withDestinationURL: outside)
-        let projects = ["Editing.cmproj", "Windows.tscproj", "Uppercase.TSCPROJ", "Recording.tccamproj"].map { root.appendingPathComponent($0, isDirectory: true) }
+        let projects = ["Editing.cmproj", "Windows.tscproj", "Uppercase.TSCPROJ", "Recording.tccamproj", "Library.fcpbundle", "FinalCut.fcplibrary", "Example.bundle", "App.APP", "Backup.ZIP"].map { root.appendingPathComponent($0, isDirectory: true) }
         for project in projects {
             try FileManager.default.createDirectory(at: project.appendingPathComponent("media"), withIntermediateDirectories: true)
             try data.write(to: project.appendingPathComponent("media/Internal.mp4"))
         }
+        let archive = root.appendingPathComponent("Footage.zip")
+        try Data([0x50, 0x4b, 0x03, 0x04]).write(to: archive)
         let adjacent = root.appendingPathComponent("Editing.cmproj footage", isDirectory: true)
         try FileManager.default.createDirectory(at: adjacent, withIntermediateDirectories: true)
         try data.write(to: adjacent.appendingPathComponent("Original.mp4"))
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("MissingOriginal.mp4"), withDestinationURL: outside.appendingPathComponent("Missing.mp4"))
         let result = await Task.detached { PhotoScanner.scan(root, mode: .directoryEntries) }.value
         precondition(result.photos.count == 2 && Set(result.photos.map { $0.url.lastPathComponent }) == ["Clip.MOV", "Original.mp4"])
-        precondition(!result.directories.contains { PhotoScanner.isCamtasiaProject($0) })
+        precondition(!result.directories.contains { PhotoScanner.isExcludedContainer($0) })
         let local = await Task.detached { PhotoScanner.scan(root) }.value
         precondition(Set(local.photos.map(\.url)) == Set(result.photos.map(\.url)))
         for project in projects {
@@ -100,6 +102,7 @@ import UniformTypeIdentifiers
         let clip = result.photos.first { $0.url.lastPathComponent == "Clip.MOV" }!
         precondition(result.notes[clip.id]?.notes == notes)
         precondition(!result.directories.contains { $0.lastPathComponent == "HiddenProject.photoslibrary" || $0.lastPathComponent == "LinkedFolder" })
+        precondition(try! Data(contentsOf: archive) == Data([0x50, 0x4b, 0x03, 0x04]))
         precondition(try! Data(contentsOf: video) == data)
         precondition(try! Data(contentsOf: NotesStore.sidecar(for: video)) == sidecar)
         print("PASS: directory-only discovery finds nested network media/notes, excludes known packages and linked folders, and leaves originals/sidecars untouched")

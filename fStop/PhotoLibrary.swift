@@ -67,10 +67,13 @@ enum PhotoScanner {
     nonisolated static func scan(_ root: URL, includeNotes: Bool = true,
                                  progress: (@Sendable (LibraryScanProgress) -> Void)? = nil,
                                  mode: LibraryDiscoveryMode = .automatic, accessBookmark: Data? = nil) -> ScanResult {
-        guard !isCamtasiaProject(root) else { return ScanResult(photos: [], unreadableItems: 0, directories: []) }
+        guard !isExcludedContainer(root) else { return ScanResult(photos: [], unreadableItems: 0, directories: []) }
         let scoped = root.startAccessingSecurityScopedResource()
         defer { if scoped { root.stopAccessingSecurityScopedResource() } }
         let network = mode == .directoryEntries || root.pathComponents.dropFirst().first == "Volumes" || (try? root.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) != true
+        if !network, (try? root.resourceValues(forKeys: [.isPackageKey]).isPackage) == true {
+            return ScanResult(photos: [], unreadableItems: 0, directories: [])
+        }
         var unreadable = 0, inspected = 0
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .contentModificationDateKey, .fileSizeKey]
         let keySet = Set(keys)
@@ -133,16 +136,16 @@ enum PhotoScanner {
             do {
                 let record = network ? networkEntries[entryIndex - 1] : nil
                 let values = network ? nil : try url.resourceValues(forKeys: keySet)
+                if isExcludedContainer(url) {
+                    if !network, values?.isDirectory == true { enumerator?.skipDescendants() }
+                    continue
+                }
                 if includeNotes, url.pathExtension.lowercased() == NotesStore.fileExtension {
                     sidecarPaths.insert(url.deletingPathExtension().appendingPathExtension(NotesStore.fileExtension).path)
                 }
                 guard !(record?.symlink ?? values?.isSymbolicLink ?? false) else { continue }
                 if record?.directory ?? values?.isDirectory ?? false {
-                    if isCamtasiaProject(url) {
-                        if !network { enumerator?.skipDescendants() }
-                        continue
-                    }
-                    let package = network ? isDirectoryPackage(url) : (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
+                    let package = network ? record?.package == true : (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
                     if !package { directories.append(url); if network { pending.append(url) } }
                     continue
                 }
@@ -203,11 +206,15 @@ enum PhotoScanner {
         ["tscproj", "cmproj", "tccamproj"].contains(url.pathExtension.lowercased())
     }
 
+    nonisolated static func isExcludedContainer(_ url: URL) -> Bool {
+        url.pathExtension.lowercased() == "zip" || isDirectoryPackage(url)
+    }
+
     nonisolated static func isDirectoryPackage(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         // Camtasia projects are opaque regardless of installed app registrations.
         if isCamtasiaProject(url) { return true }
-        if ["fcpbundle", "fcplibrary"].contains(ext) { return false }
+        if ["fcpbundle", "fcplibrary"].contains(ext) { return true }
         let opaque: Set<String> = ["app", "bundle", "framework", "plugin", "appex", "xcodeproj", "xcworkspace", "photoslibrary", "photolibrary", "imovielibrary", "imovieproj", "theater"]
         if opaque.contains(ext) { return true }
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }

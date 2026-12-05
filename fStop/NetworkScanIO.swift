@@ -13,6 +13,7 @@ nonisolated struct ScanDirectoryEntry: Codable, Sendable {
     let url: URL
     let directory: Bool
     let regular: Bool
+    let package: Bool
     let symlink: Bool
     let modified: Date?
     let size: Int?
@@ -151,6 +152,10 @@ nonisolated enum NetworkScanHelper {
                     send(ScanIOPacket(progress: request.path.path))
                     switch request.action {
                     case "directory":
+                        if try PhotoScanner.isExcludedContainer(request.path) || request.path.resourceValues(forKeys: [.isPackageKey]).isPackage == true {
+                            send(ScanIOPacket(entries: [], done: true))
+                            continue
+                        }
                         let fm = FileManager.default
                         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
                         let children = try fm.contentsOfDirectory(at: request.path, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
@@ -158,7 +163,8 @@ nonisolated enum NetworkScanHelper {
                         for child in children {
                             send(ScanIOPacket(progress: child.path))
                             let value = try child.resourceValues(forKeys: keys)
-                            records.append(ScanDirectoryEntry(name: child.lastPathComponent, url: child, directory: value.isDirectory == true, regular: value.isRegularFile == true,
+                            let package = try value.isDirectory == true && (PhotoScanner.isExcludedContainer(child) || child.resourceValues(forKeys: [.isPackageKey]).isPackage == true)
+                            records.append(ScanDirectoryEntry(name: child.lastPathComponent, url: child, directory: value.isDirectory == true, regular: value.isRegularFile == true, package: package,
                                 symlink: value.isSymbolicLink == true, modified: value.contentModificationDate, size: value.fileSize))
                         }
                         send(ScanIOPacket(entries: records, done: true))
