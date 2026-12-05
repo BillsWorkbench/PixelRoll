@@ -2,22 +2,22 @@
 
 fStop is a native macOS photo and video library and RAW photo editor. It works with folders you manage in Finder and stores edits alongside photos.
 
-## Install fStop 0.21 beta 1
+## Install fStop 0.21 beta 2
 
 **Requirements:** An Apple silicon Mac running macOS 15 or later. RAW support depends on the camera formats macOS can decode. New on-device transcription requires macOS 26 or later. Visual search downloads approximately 270 MB of models on first use on each Mac. This beta adds video cataloging, transcription, reviewable keywords, visual search and Siri/Shortcuts actions; [0.20 remains available](https://github.com/BillsWorkbench/fStop/releases/tag/v0.20).
 
-1. Download [fStop-0.21-beta.1.dmg](https://github.com/BillsWorkbench/fStop/releases/download/v0.21-beta.1/fStop-0.21-beta.1.dmg).
+1. Download [fStop-0.21-beta.2.dmg](https://github.com/BillsWorkbench/fStop/releases/download/v0.21-beta.2/fStop-0.21-beta.2.dmg).
 2. Open the disk image and drag **fStop** into **Applications**. If updating, quit the old app first.
 3. Launch **fStop** from **Applications**. Choose your top-level photo library folder to browse its photos and subfolders.
 
 This build is ad hoc signed and distributed without Apple notarization. If macOS blocks the first launch, try opening the app once, then go to **System Settings → Privacy & Security** and choose **Open Anyway** for fStop.
 
-See the [0.21 beta 1 release](https://github.com/BillsWorkbench/fStop/releases/tag/v0.21-beta.1) for release notes, the checksum, and a downloadable copy of the backlog.
+See the [0.21 beta 2 release](https://github.com/BillsWorkbench/fStop/releases/tag/v0.21-beta.2) for release notes, the checksum, and a downloadable copy of the backlog.
 
 ## Use fStop
 
 - **Import.** Choose a source folder, review photo and video thumbnails, and uncheck any items you want to leave out. **Check for Duplicates** unchecks exact file matches already in other library folders. fStop copies the selected files to `YYYY/YYYY-MM-DD` or `YYYY/YYYY-MM-DD Event` and opens the first successful destination in Library. Files without a capture date use the fallback date shown during review.
-- **Library.** Browse folders, search, rate, and add keywords or captions. Switch between **Grid** and **Bento**. Use the button next to the stars to rotate photos 90° clockwise. To watch a video, double-click its thumbnail and use the player controls. Video playback depends on the codecs supported by macOS.
+- **Library.** Browse folders, search, rate, and add keywords or captions. Use **Grid** for thumbnails or **Map** for located photos. Use the button next to the stars to rotate photos 90° clockwise. To watch a video, double-click its thumbnail and use the player controls. Video playback depends on the codecs supported by macOS.
 - **Develop.** Scroll over the photo to zoom and hold the scroll wheel while dragging to pan. In **Red-eye Removal**, place a circle over the pupil, drag it to fit, and adjust darkening before applying. You can also darken the last correction.
 - **Publish.** Export JPEG, TIFF, or HEIC copies. **Send to Apple Photos** defaults to full-size edited HEIC copies, with JPEG used when HEIC encoding is unavailable. You can also send originals.
 - **Edit History.** In Develop, open the panel beside Before/After. Preview, edit, move, or delete saved steps. Consecutive edits in the same section appear in expandable groups.
@@ -68,10 +68,10 @@ fStop saves ratings, keywords, captions, and adjustments in `.fstop` sidecar fil
 
 ## Build from source
 
-Get the [source for fStop 0.21 beta 1](https://github.com/BillsWorkbench/fStop/tree/v0.21-beta.1) or clone that version:
+Get the [source for fStop 0.21 beta 2](https://github.com/BillsWorkbench/fStop/tree/v0.21-beta.2) or clone that version:
 
 ```sh
-git clone --branch v0.21-beta.1 https://github.com/BillsWorkbench/fStop.git
+git clone --branch v0.21-beta.2 https://github.com/BillsWorkbench/fStop.git
 cd fStop
 open fStop.xcodeproj
 ```
@@ -83,7 +83,7 @@ The application explicitly links AVKit because SwiftUI's video player requires i
 ## Backlog and feedback
 
 - [Browse the design references](docs/design/) for the original icon, appearance concept, and style board.
-- [Read BACKLOG.md](https://github.com/BillsWorkbench/fStop/blob/v0.21-beta.1/BACKLOG.md) for planned features and known issues.
+- [Read BACKLOG.md](https://github.com/BillsWorkbench/fStop/blob/v0.21-beta.2/BACKLOG.md) for planned features and known issues.
 - [Report an issue](https://github.com/BillsWorkbench/fStop/issues) with your fStop version, macOS version, file format, and steps to reproduce it.
 
 ### Suggested keywords and visual search

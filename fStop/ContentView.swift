@@ -9,11 +9,10 @@ struct ContentView: View {
     @State private var isCheckingImportDuplicates = false
     @State private var isImporting = false
     @State private var scanningImportFolder = false
-    @State private var aspectRatios: [URL: Double] = [:]
     @State private var mapFocus: URL?
     @State private var mapRequest = UUID()
-    @State private var layoutBeforeMap: LibraryLayout = .bento
-    @AppStorage("fStop.libraryLayout") private var layout: LibraryLayout = .bento
+    @State private var layoutBeforeMap: LibraryLayout = .grid
+    @AppStorage("fStop.libraryLayout") private var layout: LibraryLayout = .grid
     @StateObject private var library = LibraryModel()
     @StateObject private var exportController = ExportController()
     @StateObject private var developSettings = DevelopSettings()
@@ -71,6 +70,10 @@ struct ContentView: View {
         .environmentObject(developSettings)
         .task(id: library.root) { await developSettings.load(root: library.root) }
         .task {
+            if UserDefaults.standard.string(forKey: "fStop.libraryLayout") == "Bento" {
+                layout = .grid
+                UserDefaults.standard.set("Grid", forKey: "fStop.libraryLayout")
+            }
             library.undoManager = undoManager
             library.restoreSession()
             if !library.searchQuery.isEmpty { library.workspace.showingSearch = true }
@@ -160,7 +163,7 @@ struct ContentView: View {
                     Button {
                         library.switchLibrary(entry)
                     } label: {
-                        let current = library.root?.resolvingSymlinksInPath().standardizedFileURL.path == entry.id
+                        let current = library.currentLibraryID == entry.id
                         Label("\(entry.name) — \(entry.id)", systemImage: current ? "checkmark" : "folder")
                     }
                 }
@@ -261,7 +264,7 @@ struct ContentView: View {
                             ForEach(LibraryLayout.allCases) { value in Text(value.rawValue).tag(value) }
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
-                        .help("Choose Grid, Bento, or Map to browse this library")
+                        .help("Choose Grid or Map to browse this library")
                         .onChange(of: layout) { old, new in
                             if new == .map && old != .map { layoutBeforeMap = old }
                             if new != .map { mapFocus = nil; browserFocused = true }
@@ -324,6 +327,9 @@ struct ContentView: View {
                     ProgressView()
                     Text("Finding photos and videos in this folder and its subfolders…")
                         .foregroundStyle(.secondary)
+                    Text("\(library.scannedItems) items checked · \(library.discoveredMedia) photos and videos found")
+                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    Button("Cancel Scan", action: library.cancelLibraryScan)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let root = library.root {
@@ -349,7 +355,6 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     GeometryReader { geometry in
-                        let rows = layout == .bento ? bentoRows(width: geometry.size.width) : []
                         ZStack {
                             if library.workspace.showingPreview, let photo = selectedPhoto, photo.isVideo {
                                 VideoPreview(library: library, photo: photo, root: root)
@@ -372,7 +377,7 @@ struct ContentView: View {
                                         browserFocused = true
                                     }
                             } else {
-                                photoGrid(root: root, rows: rows)
+                                photoGrid(root: root)
                             }
                         }
                         .focusable()
@@ -380,8 +385,8 @@ struct ContentView: View {
                         .focused($browserFocused)
                         .onKeyPress(.leftArrow, phases: .down) { key in move(-1, extending: key.modifiers.contains(.shift)); return .handled }
                         .onKeyPress(.rightArrow, phases: .down) { key in move(1, extending: key.modifiers.contains(.shift)); return .handled }
-                        .onKeyPress(.upArrow, phases: .down) { key in move(library.workspace.showingPreview ? -1 : verticalOffset(up: true, width: geometry.size.width, rows: rows), extending: key.modifiers.contains(.shift)); return .handled }
-                        .onKeyPress(.downArrow, phases: .down) { key in move(library.workspace.showingPreview ? 1 : verticalOffset(up: false, width: geometry.size.width, rows: rows), extending: key.modifiers.contains(.shift)); return .handled }
+                        .onKeyPress(.upArrow, phases: .down) { key in move(library.workspace.showingPreview ? -1 : -columnCount(geometry.size.width), extending: key.modifiers.contains(.shift)); return .handled }
+                        .onKeyPress(.downArrow, phases: .down) { key in move(library.workspace.showingPreview ? 1 : columnCount(geometry.size.width), extending: key.modifiers.contains(.shift)); return .handled }
                         .onKeyPress(characters: CharacterSet(charactersIn: "xXaA")) { key in
                             if key.modifiers.contains(.command), key.characters.lowercased() == "a" {
                                 library.selection.selectAll(in: library.photos)
@@ -616,90 +621,21 @@ struct ContentView: View {
         max(1, Int((width - 48 + 20) / (library.thumbnailSize + 20)))
     }
 
-    private func bentoRows(width: Double) -> [BentoRow] {
-        let ratios = library.photos.map { photo in
-            let adjustments = library.draft(for: photo.id).adjustments
-            let sourceRatio = aspectRatios[photo.id] ?? 1.5
-            let ratio = adjustments.clockwiseTurns.isMultiple(of: 2) ? sourceRatio : 1 / sourceRatio
-            return ratio * adjustments.crop.width / adjustments.crop.height
-        }
-        return BentoRow.pack(ratios, width: width - 16, targetHeight: library.thumbnailSize * 0.76)
-    }
-
-    private func verticalOffset(up: Bool, width: Double, rows: [BentoRow]) -> Int {
-        if layout == .grid { return up ? -columnCount(width) : columnCount(width) }
-        let index = selectedIndex
-        guard let rowIndex = rows.firstIndex(where: { $0.photos.contains(index) }) else { return 0 }
-        let destination = rowIndex + (up ? -1 : 1)
-        guard rows.indices.contains(destination) else { return 0 }
-
-        func center(_ row: BentoRow, at position: Int) -> Double {
-            row.widths.prefix(position).reduce(0, +) + Double(position) * BentoRow.gap + row.widths[position] / 2
-        }
-        let column = center(rows[rowIndex], at: index - rows[rowIndex].photos.lowerBound)
-        let adjacent = rows[destination]
-        let nearest = adjacent.widths.indices.min { abs(center(adjacent, at: $0) - column) < abs(center(adjacent, at: $1) - column) } ?? 0
-        return adjacent.photos.lowerBound + nearest - index
-    }
-
-    private func photoGrid(root: URL, rows: [BentoRow]) -> some View {
+    private func photoGrid(root: URL) -> some View {
         ScrollViewReader { scroll in
-            if layout == .bento {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: BentoRow.gap) {
-                        ForEach(rows) { row in
-                            HStack(alignment: .top, spacing: BentoRow.gap) {
-                                ForEach(row.photos, id: \.self) { index in
-                                    libraryTile(library.photos[index], root: root, height: row.height,
-                                                bentoWidth: row.widths[index - row.photos.lowerBound],
-                                                stackedFooter: row.widths.contains { $0 < 162 })
-                                }
-                            }
-                            .id(library.photos[row.id].id)
-                        }
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 24) {
+                    ForEach(library.photos) { photo in
+                        libraryTile(photo, root: root, height: library.thumbnailSize * 0.8).id(photo.id)
                     }
-                    .scrollTargetLayout()
-                    .padding(8)
-                }
-                .task(id: library.photos) {
-                    let ratios = await PhotoAspectIndex.shared.ratios(for: library.photos, root: root)
-                    if !Task.isCancelled { aspectRatios = ratios }
-                }
-                .scrollPosition(id: Binding(get: { bentoAnchor(for: library.scrollAnchor, rows: rows) }, set: { id in
-                    if let id, id != bentoAnchor(for: library.scrollAnchor, rows: rows) { library.scrollAnchor = id }
-                }), anchor: .top)
-                .onChange(of: library.selection.id) { _, id in
-                    if library.shouldFollowSelection, let anchor = bentoAnchor(for: id, rows: rows) { scroll.scrollTo(anchor) }
-                }
-                .onAppear {
-                    if let anchor = bentoAnchor(for: library.scrollAnchor ?? library.selection.id, rows: rows) { scroll.scrollTo(anchor) }
-                }
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 24) {
-                        ForEach(library.photos) { photo in
-                            libraryTile(photo, root: root, height: library.thumbnailSize * 0.8)
-                                .id(photo.id)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    .padding(24)
-                }
-                .scrollPosition(id: Binding(get: { library.scrollAnchor }, set: { if library.scrollAnchor != $0 { library.scrollAnchor = $0 } }), anchor: .top)
-                .onChange(of: library.selection.id) { _, id in
-                    if library.shouldFollowSelection, let id { scroll.scrollTo(id) }
-                }
-                .onAppear {
-                    if let id = library.scrollAnchor ?? library.selection.id { scroll.scrollTo(id) }
-                }
+                }.scrollTargetLayout().padding(24)
             }
+            .scrollPosition(id: Binding(get: { library.scrollAnchor }, set: { if library.scrollAnchor != $0 { library.scrollAnchor = $0 } }), anchor: .top)
+            .onChange(of: library.selection.id) { _, id in
+                if library.shouldFollowSelection, let id { scroll.scrollTo(id) }
+            }
+            .onAppear { if let id = library.scrollAnchor ?? library.selection.id { scroll.scrollTo(id) } }
         }
-    }
-
-    private func bentoAnchor(for photo: URL?, rows: [BentoRow]) -> URL? {
-        guard let photo, let index = library.photos.firstIndex(where: { $0.id == photo }),
-              let row = rows.first(where: { $0.photos.contains(index) }) else { return nil }
-        return library.photos[row.id].id
     }
 
     private func showMap(_ photo: PhotoFile? = nil) {
@@ -710,10 +646,9 @@ struct ContentView: View {
         layout = .map
     }
 
-    private func libraryTile(_ photo: PhotoFile, root: URL, height: Double, bentoWidth: Double? = nil,
-                             stackedFooter: Bool = false) -> some View {
+    private func libraryTile(_ photo: PhotoFile, root: URL, height: Double) -> some View {
         PhotoGridItem(library: library, photo: photo, root: root, selected: library.selection.ids.contains(photo.id),
-                      height: height, bentoWidth: bentoWidth, stackedFooter: stackedFooter,
+                      height: height,
                       notes: library.draft(for: photo.id), cacheEpoch: library.thumbnailEpoch,
                       canRate: !library.libraryUnavailable && !library.isManagingKeywords && library.noteErrors[photo.id] == nil,
                       select: { selectPhoto(photo, modifiers: $0) },
@@ -737,8 +672,6 @@ private struct PhotoGridItem: View, Equatable {
     let root: URL
     let selected: Bool
     let height: Double
-    let bentoWidth: Double?
-    let stackedFooter: Bool
     let notes: PhotoNotes
     let cacheEpoch: Int
     let canRate: Bool
@@ -750,27 +683,13 @@ private struct PhotoGridItem: View, Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.photo == rhs.photo && lhs.root == rhs.root && lhs.selected == rhs.selected &&
-        lhs.height == rhs.height && lhs.bentoWidth == rhs.bentoWidth && lhs.stackedFooter == rhs.stackedFooter && lhs.canRate == rhs.canRate && lhs.notes == rhs.notes && lhs.cacheEpoch == rhs.cacheEpoch
+        lhs.height == rhs.height && lhs.canRate == rhs.canRate && lhs.notes == rhs.notes && lhs.cacheEpoch == rhs.cacheEpoch
     }
 
     var body: some View {
-        if let bentoWidth {
-            VStack(spacing: 3) {
-                clickablePhoto
-                footer(stacked: stackedFooter)
-            }
-            .padding(BentoRow.frame)
-            .frame(width: bentoWidth)
-            .background(.quaternary)
-            .overlay {
-                Rectangle().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2)
-                    .allowsHitTesting(false)
-            }
-        } else {
-            VStack(spacing: 3) {
-                clickablePhoto
-                footer(stacked: true)
-            }
+        VStack(spacing: 3) {
+            clickablePhoto
+            footer(stacked: true)
         }
     }
 
@@ -824,7 +743,7 @@ private struct PhotoGridItem: View, Equatable {
     }
 
     private var clickablePhoto: some View {
-        PhotoCell(photo: photo, root: root, selected: selected, height: height, bento: bentoWidth != nil, showsGridDetails: false, notes: notes, cacheEpoch: cacheEpoch)
+        PhotoCell(photo: photo, root: root, selected: selected, height: height, showsGridDetails: false, notes: notes, cacheEpoch: cacheEpoch)
             .contentShape(Rectangle())
             .overlay {
                 PhotoClickTarget { modifiers, count in
@@ -861,7 +780,6 @@ struct PhotoCell: View {
     let root: URL
     let selected: Bool
     let height: Double
-    var bento = false
     var showsGridDetails = true
     let notes: PhotoNotes
     let cacheEpoch: Int
@@ -874,10 +792,7 @@ struct PhotoCell: View {
     @State private var renderedPhoto: PhotoFile?
 
     var body: some View {
-        Group {
-            if bento { thumbnailArea }
-            else { gridTile }
-        }
+        gridTile
         .help(photo.url.path)
         .accessibilityElement(children: .combine)
         .accessibilityValue((selected ? "Selected. " : "") + "\(notes.rating) stars. \(notes.isRejected ? "Rejected" : "")")
@@ -907,8 +822,8 @@ struct PhotoCell: View {
                     Image(decorative: thumbnail, scale: 1)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: max(0, geometry.size.width - (bento ? 0 : 24)),
-                               height: max(0, geometry.size.height - (bento ? 0 : 24)))
+                        .frame(width: max(0, geometry.size.width - 24),
+                               height: max(0, geometry.size.height - 24))
                         .clipped()
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 }
@@ -930,7 +845,7 @@ struct PhotoCell: View {
             }
         }
         .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: bento ? 0 : 6))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
     private var gridTile: some View {
@@ -1033,6 +948,6 @@ struct AdjustmentContextMenu: View {
 }
 
 private enum LibraryLayout: String, CaseIterable, Identifiable {
-    case grid = "Grid", bento = "Bento", map = "Map"
+    case grid = "Grid", map = "Map"
     var id: Self { self }
 }

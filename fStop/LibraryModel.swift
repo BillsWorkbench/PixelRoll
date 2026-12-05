@@ -100,10 +100,13 @@ final class LibraryModel: ObservableObject {
     private var recoveryPhoto: URL?
     private var needsBookmarkReconnect = false
     private var sessionBases: [String] = []
+    private(set) var currentLibraryID: String?
     @Published private(set) var root: URL? {
         didSet {
             if oldValue?.path != root?.path, let root {
-                sessionBases = Array(Set([root.path, root.standardizedFileURL.path, FolderRenamer.canonicalMissingPath(root).path]))
+                let canonical = FolderRenamer.canonicalMissingPath(root).path
+                sessionBases = Array(Set([root.path, root.standardizedFileURL.path, canonical]))
+                currentLibraryID = URL(fileURLWithPath: canonical).standardizedFileURL.path
                 loadSavedSearches()
             }
         }
@@ -128,6 +131,8 @@ final class LibraryModel: ObservableObject {
         }
     }
     @Published private(set) var photos: [PhotoFile] = []
+    @Published private(set) var scannedItems = 0
+    @Published private(set) var discoveredMedia = 0
     @Published private(set) var isScanning = false
     @Published private(set) var isSearching = false
     @Published private(set) var searchedCount = 0
@@ -138,7 +143,7 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var unreadableItems = 0
     @Published private(set) var sessionNotice: String?
     private var allPhotos: [PhotoFile] = []
-    private var scanTask: Task<ScanResult, Never>?
+    private var scanTask: Task<PreparedLibraryScan, Never>?
     private var generation = UUID()
     private var scanGeneration = UUID()
     private var knownDirectories: Set<URL> = []
@@ -146,13 +151,14 @@ final class LibraryModel: ObservableObject {
     private var bookmark: Data?
     private var didRestore = false
     private var savingSuspended = false
+    private var initialScanIncomplete = false
     private static let sessionKey = "fStop.librarySession.v1"
     private static let recentLibrariesKey = "fStop.recentLibraries.v1"
     @Published private(set) var recentLibraries: [RecentLibrary] = []
     @Published private(set) var savedSearches: [SavedLibrarySearch] = []
     private static let savedSearchesKey = "fStop.savedSearches.v1"
 
-    private var searchLibraryKey: String? { root?.resolvingSymlinksInPath().standardizedFileURL.path }
+    private var searchLibraryKey: String? { currentLibraryID }
     private func loadSavedSearches() {
         guard let key = searchLibraryKey,
               let data = (defaults.dictionary(forKey: Self.savedSearchesKey) as? [String: Data])?[key],
@@ -216,7 +222,7 @@ final class LibraryModel: ObservableObject {
 
     private func rememberLibrary(_ saved: LibrarySession, promote: Bool = false) {
         guard let path = saved.libraryPath else { return }
-        let id = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        let id = sessionBases.contains(path) ? (currentLibraryID ?? path) : URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
         let entry = RecentLibrary(id: id, session: saved)
         if !promote, let index = recentLibraries.firstIndex(where: { $0.id == id }) {
             recentLibraries[index] = entry
@@ -241,7 +247,7 @@ final class LibraryModel: ObservableObject {
         // Each library keeps its own workspace and pending sidecar journal.
         saveSession()
         // A scan may not have restored this library's journal yet.
-        if (!isScanning && pendingWorkspace == nil) || !automaticDraftIDs.isEmpty { persistPendingNotes() }
+        if (!initialScanIncomplete && !isScanning && pendingWorkspace == nil) || !automaticDraftIDs.isEmpty { persistPendingNotes() }
         for task in autoSaveTasks.values { task.cancel() }
         autoSaveTasks.removeAll()
         automaticDraftIDs.removeAll()
@@ -258,6 +264,7 @@ final class LibraryModel: ObservableObject {
         cacheNotice = nil
         savingSuspended = true
         pendingWorkspace = nil
+        initialScanIncomplete = false
         selection = PhotoSelection()
         photos = []; allPhotos = []; folderTree = nil
         expandedFolders = []; scrollAnchor = nil
@@ -319,6 +326,15 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    func cancelLibraryScan() {
+        guard isScanning || isRefreshing else { return }
+        scanGeneration = UUID()
+        scanTask?.cancel(); scanTask = nil
+        isScanning = false; isRefreshing = false
+        automaticRefreshTask?.cancel(); refreshPending = false
+        sessionNotice = "Library scan cancelled. Choose Refresh to scan again, or open another library."
+    }
+
     func revealInFinder(_ url: URL? = nil) {
         guard let target = url ?? selection.id, let root, !libraryUnavailable else { return }
         let scoped = root.startAccessingSecurityScopedResource()
@@ -331,7 +347,7 @@ final class LibraryModel: ObservableObject {
         pendingChanges.removeAll()
         watcher = LibraryWatcher(root: root) { [weak self] changes in
             Task { @MainActor [weak self] in
-                guard let self, self.root?.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path else { return }
+                guard let self, self.root?.path == root.path else { return }
                 self.queueAutomaticRefresh(changes)
             }
         }
@@ -343,7 +359,7 @@ final class LibraryModel: ObservableObject {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 guard let self else { return }
-                self.checkAvailability()
+                await self.checkAvailabilityInBackground()
             }
         }
     }
@@ -354,7 +370,7 @@ final class LibraryModel: ObservableObject {
         automaticRefreshTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
             guard let self else { return }
-            self.checkAvailability()
+            await self.checkAvailabilityInBackground()
             guard !self.libraryUnavailable else { return }
             if self.isScanning || self.isRefreshing || self.isManagingKeywords || !self.savingNoteIDs.isEmpty {
                 self.refreshPending = true
@@ -370,7 +386,21 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    func checkAvailability() {
+    private func checkAvailabilityInBackground() async {
+        guard let probeRoot = root else { return }
+        let available = await Task.detached(priority: .utility) {
+            let scoped = probeRoot.startAccessingSecurityScopedResource()
+            defer { if scoped { probeRoot.stopAccessingSecurityScopedResource() } }
+            var directory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: probeRoot.path, isDirectory: &directory) && directory.boolValue
+        }.value
+        guard !Task.isCancelled, root == probeRoot else { return }
+        applyAvailability(knownAvailable: available)
+    }
+
+    func checkAvailability() { applyAvailability() }
+
+    private func applyAvailability(knownAvailable: Bool? = nil) {
         guard var root else { return }
         if needsBookmarkReconnect, let bookmark {
             var stale = false
@@ -394,7 +424,7 @@ final class LibraryModel: ObservableObject {
         let scoped = root.startAccessingSecurityScopedResource()
         defer { if scoped { root.stopAccessingSecurityScopedResource() } }
         var directory: ObjCBool = false
-        let available = FileManager.default.fileExists(atPath: root.path, isDirectory: &directory) && directory.boolValue
+        let available = knownAvailable ?? (FileManager.default.fileExists(atPath: root.path, isDirectory: &directory) && directory.boolValue)
         if !available && !libraryUnavailable {
             recoveryPhoto = selection.id
             libraryUnavailable = true
@@ -681,7 +711,7 @@ final class LibraryModel: ObservableObject {
     }
 
     private func saveSession() {
-        guard !savingSuspended, pendingWorkspace == nil, !isScanning, !libraryUnavailable, let bookmark, let root, let selectedFolder,
+        guard !savingSuspended, !initialScanIncomplete, pendingWorkspace == nil, !isScanning, !libraryUnavailable, let bookmark, let root, let selectedFolder,
               let folder = SessionPaths.relative(selectedFolder, to: root) else { return }
         var saved = LibrarySession(bookmark: bookmark, folder: folder,
                                    photo: selection.id.flatMap { relativeForWorkspace($0) },
@@ -706,6 +736,7 @@ final class LibraryModel: ObservableObject {
         let request = UUID()
         scanGeneration = request
         if !preservingContent {
+            initialScanIncomplete = true
             generation = UUID()
             sortTask?.cancel()
             isSorting = false
@@ -713,6 +744,7 @@ final class LibraryModel: ObservableObject {
             searchGeneration = UUID()
             isSearching = false
         }
+        scannedItems = 0; discoveredMedia = 0
         isScanning = !background
         isRefreshing = preservingContent
         root = url
@@ -727,18 +759,26 @@ final class LibraryModel: ObservableObject {
         let previous = allPhotos
         let snapshot = ScanResult(photos: previous, unreadableItems: unreadableItems,
                                   directories: Array(knownDirectories), notes: savedNotes, noteErrors: noteErrors)
+        let report: @Sendable (LibraryScanProgress) -> Void = { [weak self] value in
+            Task { @MainActor [weak self] in
+                guard let self, self.scanGeneration == request, self.isScanning || self.isRefreshing else { return }
+                self.scannedItems = value.inspectedItems
+                self.discoveredMedia = value.media
+            }
+        }
         let worker = Task.detached(priority: background ? .background : .userInitiated) {
-            let result = changes.map { PhotoScanner.updating(snapshot, root: url, changes: $0) } ?? PhotoScanner.scan(url)
+            let result = changes.map { PhotoScanner.updating(snapshot, root: url, changes: $0) } ?? PhotoScanner.scan(url, progress: report)
             let current = Dictionary(uniqueKeysWithValues: result.photos.map { ($0.id, $0) })
             let invalid = Set(previous.filter { current[$0.id] != $0 }.map(\.id))
             await ThumbnailService.shared.invalidate(invalid)
             await SearchIndex.shared.invalidate(invalid)
             await CaptureDateIndex.shared.invalidate(invalid)
-            return result
+            return PreparedLibraryScan(result: result, tree: PhotoFolder.tree(root: url, directories: result.directories))
         }
         scanTask = worker
         Task { [weak self] in
-            let result = await worker.value
+            let prepared = await worker.value
+            let result = prepared.result
             guard let self, self.scanGeneration == request else { return }
             self.lastRefreshItemCount = result.inspectedItems
             self.lastRefreshWasIncremental = changes != nil && changes?.contains(.rescan) == false
@@ -771,11 +811,11 @@ final class LibraryModel: ObservableObject {
             }
             if directoriesChanged || !preservingContent {
                 self.knownDirectories = Set(result.directories)
-                self.folderTree = PhotoFolder.tree(root: url, directories: result.directories)
+                self.folderTree = prepared.tree
             }
             if let selected = self.selectedFolder,
-               selected.resolvingSymlinksInPath().path != url.resolvingSymlinksInPath().path {
-                if let found = result.directories.first(where: { $0.resolvingSymlinksInPath().path == selected.resolvingSymlinksInPath().path }) {
+               LibraryBrowsePath.key(selected) != LibraryBrowsePath.key(url) {
+                if let found = result.directories.first(where: { LibraryBrowsePath.key($0) == LibraryBrowsePath.key(selected) }) {
                     self.selectedFolder = found
                 } else {
                     self.selectedFolder = url
@@ -786,7 +826,10 @@ final class LibraryModel: ObservableObject {
             self.isScanning = false
             self.isRefreshing = false
             if changed { self.applyFilter(preferredPhoto: preservingContent ? self.selection.id : photo) }
-            if !preservingContent { self.restorePendingNotes() }
+            if self.initialScanIncomplete {
+                self.initialScanIncomplete = false
+                self.restorePendingNotes()
+            }
             self.restoreWorkspaceIfReady()
             self.resumeWaitingSaves()
             self.saveSession()
@@ -1204,7 +1247,7 @@ extension LibraryModel {
               let data = journals[root.resolvingSymlinksInPath().standardizedFileURL.path],
               let records = try? JSONDecoder().decode([PendingNote].self, from: data) else { return }
         let byPath = Dictionary(uniqueKeysWithValues: allPhotos.compactMap { photo in
-            SessionPaths.relative(photo.url, to: root).map { ($0, photo.id) }
+            relativeForWorkspace(photo.url).map { ($0, photo.id) }
         })
         for record in records {
             guard let resolved = SessionPaths.resolve(record.photo, within: root) else { continue }
@@ -1420,14 +1463,18 @@ extension LibraryModel {
 
     private func restoreWorkspaceIfReady() {
         guard !isScanning, !isSearching, let saved = pendingWorkspace, let root else { return }
-        let byPath = Dictionary(uniqueKeysWithValues: photos.compactMap { photo in SessionPaths.relative(photo.id, to: root).map { ($0, photo.id) } })
+        let byPath = Dictionary(uniqueKeysWithValues: photos.compactMap { photo in relativeForWorkspace(photo.id).map { ($0, photo.id) } })
         let restored = Set(saved.selectedPhotos.compactMap { byPath[$0] })
         let primary = selection.id
         pendingWorkspace = nil
         savingSuspended = true
         if saved.selectedPhotos.isEmpty || !restored.isEmpty { selection.restore(restored, primary: primary, in: photos) }
         scrollAnchor = saved.scrollAnchor.flatMap { byPath[$0] } ?? selection.id
-        expandedFolders.formUnion(saved.expandedFolders.compactMap { SessionPaths.resolve($0, within: root) })
+        var folderByPath = Dictionary(uniqueKeysWithValues: knownDirectories.compactMap { folder in
+            relativeForWorkspace(folder).map { ($0, folder) }
+        })
+        folderByPath[""] = root
+        expandedFolders.formUnion(saved.expandedFolders.compactMap { folderByPath[$0] })
         savingSuspended = false
         saveSession()
     }

@@ -1,14 +1,30 @@
 import Foundation
 
+// Scanner and watcher paths already exclude child symlinks. UI grouping/scoping must
+// not resolve every path through the filesystem, especially over SMB.
+nonisolated enum LibraryBrowsePath {
+    static func components(_ url: URL) -> [String] {
+        var parts: [String] = []
+        for component in url.pathComponents {
+            if component == "." { continue }
+            if component == ".." { if parts.count > 1 { parts.removeLast() } }
+            else { parts.append(component) }
+        }
+        if parts.count > 1, ["var", "tmp", "etc"].contains(parts[1]) { parts.insert("private", at: 1) }
+        return parts
+    }
+    static func key(_ url: URL) -> String { components(url).joined(separator: "/") }
+}
+
 struct PhotoFolder: Identifiable, Sendable {
     let url: URL
     let children: [PhotoFolder]?
     nonisolated var id: URL { url }
 
     nonisolated static func tree(root: URL, directories: [URL]) -> PhotoFolder {
-        let grouped = Dictionary(grouping: directories, by: { $0.deletingLastPathComponent().resolvingSymlinksInPath().path })
+        let grouped = Dictionary(grouping: directories, by: { LibraryBrowsePath.key($0.deletingLastPathComponent()) })
         func node(_ url: URL) -> PhotoFolder {
-            let children = (grouped[url.resolvingSymlinksInPath().path] ?? [])
+            let children = (grouped[LibraryBrowsePath.key(url)] ?? [])
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
                 .map { node($0) }
             return PhotoFolder(url: url, children: children.isEmpty ? nil : children)
@@ -19,7 +35,7 @@ struct PhotoFolder: Identifiable, Sendable {
 
 enum PhotoScope {
     nonisolated static func filter(_ photos: [PhotoFile], folder: URL, includesSubfolders: Bool) -> [PhotoFile] {
-        let components = folder.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let components = LibraryBrowsePath.components(folder)
         // Resolve each distinct folder once, rather than once per photograph.
         var parents: [String: [String]] = [:]
         return photos.filter { photo in
@@ -28,7 +44,7 @@ enum PhotoScope {
             if let cached = parents[parentURL.path] {
                 parent = cached
             } else {
-                parent = parentURL.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+                parent = LibraryBrowsePath.components(parentURL)
                 parents[parentURL.path] = parent
             }
             return includesSubfolders ? parent.starts(with: components) : parent == components

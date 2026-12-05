@@ -810,18 +810,6 @@ struct Check {
         try await Release14Checks.run(base: base)
         try await Release15Checks.run(base: base)
         try await Release16Checks.run(base: base)
-        let sampleRatios = [1.5, 1.5, 1.5, 2.0 / 3, 2.0 / 3, 2.0 / 3, 1.5, 2.8, 0.5]
-        let available = 710.0
-        let bento = BentoRow.pack(sampleRatios, width: available, targetHeight: 128)
-        precondition(bento.flatMap { $0.photos } == Array(sampleRatios.indices))
-        precondition(bento.contains { $0.photos.contains(3) && $0.photos.contains(5) })
-        for row in bento {
-            precondition(row.widths.reduce(0, +) + Double(row.widths.count - 1) * BentoRow.gap <= available + 0.001)
-            for (index, width) in zip(row.photos, row.widths) {
-                precondition(abs((width - 2 * BentoRow.frame) / row.height - sampleRatios[index]) < 0.001)
-            }
-        }
-        print("PASS: Bento packs consecutive portraits together, preserves order and aspect ratios, and fits the available width")
         try await ImportChecks.run(base: base, image: image)
         try await VideoCatalogChecks.run(base: base)
         try await LibrarySwitchChecks.run(base: base)
@@ -830,6 +818,7 @@ struct Check {
         try await TranscriptionChecks.run(base: base)
         try await KeywordVisualChecks.run(base: base)
         try await SiriSearchChecks.run(base: base)
+        try await LargeLibraryChecks.run(base: base)
         try await VideoExperimentChecks.runRealLibrary()
 
     }

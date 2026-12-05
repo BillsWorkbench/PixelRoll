@@ -37,7 +37,7 @@
         "CODE_SIGN_STYLE": "Automatic",
         "CODE_SIGN_ENTITLEMENTS": "fStop/fStop.entitlements",
         "COMBINE_HIDPI_IMAGES": "YES",
-        "CURRENT_PROJECT_VERSION": "32",
+        "CURRENT_PROJECT_VERSION": "33",
         "ENABLE_APP_SANDBOX": "YES",
         "ENABLE_PREVIEWS": "YES",
         "ENABLE_USER_SELECTED_FILES": "readwrite",

@@ -25,6 +25,8 @@ No additional ideas recorded.
 
 ## Completed
 
+- [x] **Large server libraries and Grid browsing.** Remove Bento and its full-library image inspection; replace repeated network path resolution while grouping/restoring the workspace, find sidecars during enumeration, and show scan progress with cancellation.
+
 - [x] **Siri search actions for Mac.** Add custom-shortcut actions for local visual descriptions and catalog words. Route to the current library/window, search across folders, and provide setup help in the video search toolbar menu. Spoken Siri invocation requires the user's one-time shortcut and Siri setup.
 
 - [x] **Reviewable video keywords and local visual search.** Suggest transcript phrases with timed evidence; approve/edit/dismiss without automatic tagging. Index video frames in `.fstop`, search visible content locally, and open matching timestamps.
@@ -52,8 +54,8 @@ No additional ideas recorded.
 - [x] **Send to Apple Photos.** Send edited copies by default from Publish. Use HEIC when available and JPEG otherwise. Originals are also available.
 - [x] **Video library and playback.** Review and import videos, play and seek through supported clips, and catalog them with notes, keywords and ratings.
 - [x] **Red-eye removal.** Correct selected pupils in Develop and save the edits to the .fstop sidecar.
-- [x] **Library rotation.** Rotate a photo 90° clockwise from Grid or Bento.
+- [x] **Library rotation.** Rotate a photo 90° clockwise from Grid.
 
 - [x] **fStop development branch and baseline.** Created `fstop-development` and verified the 0.16 beta build and checks.
 - [x] **fStop branding and appearance.** Added the approved branding, `.fstop` sidecars, and the Light/Dark switch.
-- [x] **Folder import and Bento.** Added date-based folder import with thumbnail selection, optional duplicate checking, automatic destination navigation, and a compact Bento layout with ratings.
+- [x] **Folder import and Bento.** Added date-based folder import with thumbnail selection, optional duplicate checking, automatic destination navigation, and a compact Bento layout with ratings. Bento was retired in 0.21 beta 2 in favor of Grid.
