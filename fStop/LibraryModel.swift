@@ -131,6 +131,10 @@ final class LibraryModel: ObservableObject {
         }
     }
     @Published private(set) var photos: [PhotoFile] = []
+    @Published private(set) var scanPhase = "Finding photos and videos"
+    @Published private(set) var scanFolder = ""
+    @Published private(set) var scanStarted = Date()
+    @Published private(set) var scanUpdated = Date()
     @Published private(set) var scannedItems = 0
     @Published private(set) var discoveredMedia = 0
     @Published private(set) var isScanning = false
@@ -745,6 +749,7 @@ final class LibraryModel: ObservableObject {
             isSearching = false
         }
         scannedItems = 0; discoveredMedia = 0
+        scanStarted = Date(); scanUpdated = Date(); scanPhase = "Finding photos and videos"; scanFolder = ""
         isScanning = !background
         isRefreshing = preservingContent
         root = url
@@ -761,18 +766,25 @@ final class LibraryModel: ObservableObject {
                                   directories: Array(knownDirectories), notes: savedNotes, noteErrors: noteErrors)
         let report: @Sendable (LibraryScanProgress) -> Void = { [weak self] value in
             Task { @MainActor [weak self] in
-                guard let self, self.scanGeneration == request, self.isScanning || self.isRefreshing else { return }
+                guard let self, self.scanGeneration == request, value.inspectedItems >= self.scannedItems, self.isScanning || self.isRefreshing else { return }
                 self.scannedItems = value.inspectedItems
                 self.discoveredMedia = value.media
+                self.scanPhase = value.phase; self.scanFolder = value.folder; self.scanUpdated = Date()
             }
         }
         let worker = Task.detached(priority: background ? .background : .userInitiated) {
             let result = changes.map { PhotoScanner.updating(snapshot, root: url, changes: $0) } ?? PhotoScanner.scan(url, progress: report)
             let current = Dictionary(uniqueKeysWithValues: result.photos.map { ($0.id, $0) })
             let invalid = Set(previous.filter { current[$0.id] != $0 }.map(\.id))
-            await ThumbnailService.shared.invalidate(invalid)
-            await SearchIndex.shared.invalidate(invalid)
-            await CaptureDateIndex.shared.invalidate(invalid)
+            // Each cache checks source fingerprints before reuse. A scan must not
+            // wait behind an unrelated, slow metadata read just to invalidate it.
+            if !invalid.isEmpty {
+                Task {
+                    await ThumbnailService.shared.invalidate(invalid)
+                    await SearchIndex.shared.invalidate(invalid)
+                    await CaptureDateIndex.shared.invalidate(invalid)
+                }
+            }
             return PreparedLibraryScan(result: result, tree: PhotoFolder.tree(root: url, directories: result.directories))
         }
         scanTask = worker

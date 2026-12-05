@@ -2,17 +2,17 @@
 
 fStop is a native macOS photo and video library and RAW photo editor. It works with folders you manage in Finder and stores edits alongside photos.
 
-## Install fStop 0.21 beta 2
+## Install fStop 0.21 beta 3
 
 **Requirements:** An Apple silicon Mac running macOS 15 or later. RAW support depends on the camera formats macOS can decode. New on-device transcription requires macOS 26 or later. Visual search downloads approximately 270 MB of models on first use on each Mac. This beta adds video cataloging, transcription, reviewable keywords, visual search and Siri/Shortcuts actions; [0.20 remains available](https://github.com/BillsWorkbench/fStop/releases/tag/v0.20).
 
-1. Download [fStop-0.21-beta.2.dmg](https://github.com/BillsWorkbench/fStop/releases/download/v0.21-beta.2/fStop-0.21-beta.2.dmg).
+1. Download [fStop-0.21-beta.3.dmg](https://github.com/BillsWorkbench/fStop/releases/download/v0.21-beta.3/fStop-0.21-beta.3.dmg).
 2. Open the disk image and drag **fStop** into **Applications**. If updating, quit the old app first.
 3. Launch **fStop** from **Applications**. Choose your top-level photo library folder to browse its photos and subfolders.
 
 This build is ad hoc signed and distributed without Apple notarization. If macOS blocks the first launch, try opening the app once, then go to **System Settings → Privacy & Security** and choose **Open Anyway** for fStop.
 
-See the [0.21 beta 2 release](https://github.com/BillsWorkbench/fStop/releases/tag/v0.21-beta.2) for release notes, the checksum, and a downloadable copy of the backlog.
+See the [0.21 beta 3 release](https://github.com/BillsWorkbench/fStop/releases/tag/v0.21-beta.3) for release notes, the checksum, and a downloadable copy of the backlog.
 
 ## Use fStop
 
@@ -68,10 +68,10 @@ fStop saves ratings, keywords, captions, and adjustments in `.fstop` sidecar fil
 
 ## Build from source
 
-Get the [source for fStop 0.21 beta 2](https://github.com/BillsWorkbench/fStop/tree/v0.21-beta.2) or clone that version:
+Get the [source for fStop 0.21 beta 3](https://github.com/BillsWorkbench/fStop/tree/v0.21-beta.3) or clone that version:
 
 ```sh
-git clone --branch v0.21-beta.2 https://github.com/BillsWorkbench/fStop.git
+git clone --branch v0.21-beta.3 https://github.com/BillsWorkbench/fStop.git
 cd fStop
 open fStop.xcodeproj
 ```
@@ -83,7 +83,7 @@ The application explicitly links AVKit because SwiftUI's video player requires i
 ## Backlog and feedback
 
 - [Browse the design references](docs/design/) for the original icon, appearance concept, and style board.
-- [Read BACKLOG.md](https://github.com/BillsWorkbench/fStop/blob/v0.21-beta.2/BACKLOG.md) for planned features and known issues.
+- [Read BACKLOG.md](https://github.com/BillsWorkbench/fStop/blob/v0.21-beta.3/BACKLOG.md) for planned features and known issues.
 - [Report an issue](https://github.com/BillsWorkbench/fStop/issues) with your fStop version, macOS version, file format, and steps to reproduce it.
 
 ### Suggested keywords and visual search

@@ -819,6 +819,7 @@ struct Check {
         try await KeywordVisualChecks.run(base: base)
         try await SiriSearchChecks.run(base: base)
         try await LargeLibraryChecks.run(base: base)
+        try await NetworkLibraryChecks.run(base: base)
         try await VideoExperimentChecks.runRealLibrary()
 
     }

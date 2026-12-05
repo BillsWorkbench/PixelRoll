@@ -325,10 +325,21 @@ struct ContentView: View {
             } else if library.isScanning && !library.isRefreshing {
                 VStack(spacing: 16) {
                     ProgressView()
-                    Text("Finding photos and videos in this folder and its subfolders…")
+                    Text(library.scanPhase + "…")
                         .foregroundStyle(.secondary)
                     Text("\(library.scannedItems) items checked · \(library.discoveredMedia) photos and videos found")
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    if !library.scanFolder.isEmpty {
+                        Text(library.scanFolder).font(.caption).lineLimit(2).truncationMode(.middle)
+                    }
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        VStack(spacing: 6) {
+                            Text("Elapsed " + VideoTimelineNote.timestamp(context.date.timeIntervalSince(library.scanStarted)))
+                            if context.date.timeIntervalSince(library.scanUpdated) > 15 {
+                                Text("Waiting for the server to finish the current folder. You can cancel this scan.")
+                            }
+                        }.font(.caption).foregroundStyle(.secondary)
+                    }
                     Button("Cancel Scan", action: library.cancelLibraryScan)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

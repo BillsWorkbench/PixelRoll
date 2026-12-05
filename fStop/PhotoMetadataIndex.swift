@@ -33,6 +33,14 @@ actor PhotoMetadataIndex {
             remember(metadata, key: key, fingerprint: fingerprint)
             return metadata
         }
+        // Global catalog indexing must never hand multi-GB movies to ImageIO.
+        // Detailed video/audio information is loaded by MetadataService on demand.
+        if photo.isVideo {
+            let metadata = IndexedPhotoMetadata(captureDate: nil, text: "")
+            remember(metadata, key: key, fingerprint: fingerprint)
+            if let data = try? JSONEncoder().encode(metadata) { disk.write(data, kind: .metadata, key: key, fingerprint: fingerprint) }
+            return metadata
+        }
         sourceReads += 1
         let metadata: IndexedPhotoMetadata? = autoreleasepool {
             guard let source = CGImageSourceCreateWithURL(photo.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),

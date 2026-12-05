@@ -59,3 +59,41 @@ import UniformTypeIdentifiers
         print("PASS: cancelling a scan rejects its late results and allows opening another library without dropping an unloaded pending journal or touching sidecars")
     }
 }
+
+@MainActor enum NetworkLibraryChecks {
+    static func run(base: URL) async throws {
+        let root = base.appendingPathComponent("NetworkDiscovery", isDirectory: true)
+        let episode = root.appendingPathComponent("Episode", isDirectory: true)
+        let package = root.appendingPathComponent("HiddenProject.photoslibrary", isDirectory: true)
+        try FileManager.default.createDirectory(at: episode, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        let video = episode.appendingPathComponent("Clip.MOV")
+        let data = Data("video fixture: do not decode".utf8)
+        try data.write(to: video); try data.write(to: package.appendingPathComponent("Internal.mov"))
+        let notes = PhotoNotes(rating: 3, keywords: ["Preserve"], caption: "Network fixture")
+        _ = try await NotesStore.shared.save(notes, photo: video, access: root, expected: nil)
+        let sidecar = try Data(contentsOf: NotesStore.sidecar(for: video))
+        let outside = base.appendingPathComponent("OutsideNetworkScope", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try data.write(to: outside.appendingPathComponent("Outside.mov"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("LinkedFolder"), withDestinationURL: outside)
+        let unregistered = root.appendingPathComponent("Editing.cmproj", isDirectory: true)
+        try FileManager.default.createDirectory(at: unregistered, withIntermediateDirectories: true)
+        try data.write(to: unregistered.appendingPathComponent("PreservedFootage.mp4"))
+        let result = await Task.detached { PhotoScanner.scan(root, mode: .directoryEntries) }.value
+        precondition(result.photos.count == 2 && Set(result.photos.map { $0.url.lastPathComponent }) == ["Clip.MOV", "PreservedFootage.mp4"])
+        let clip = result.photos.first { $0.url.lastPathComponent == "Clip.MOV" }!
+        precondition(result.notes[clip.id]?.notes == notes)
+        precondition(!result.directories.contains { $0.lastPathComponent == "HiddenProject.photoslibrary" || $0.lastPathComponent == "LinkedFolder" })
+        precondition(try! Data(contentsOf: video) == data)
+        precondition(try! Data(contentsOf: NotesStore.sidecar(for: video)) == sidecar)
+        print("PASS: directory-only discovery finds nested network media/notes, excludes known packages and linked folders, and leaves originals/sidecars untouched")
+        let metadata = PhotoMetadataIndex(disk: PhotoDiskCache(directory: base.appendingPathComponent("NetworkVideoCache")))
+        let indexed = await metadata.entry(for: clip, root: root)
+        let reads = await metadata.sourceReads
+        precondition(indexed != nil && indexed?.captureDate == nil && reads == 0)
+        let cached = await metadata.entry(for: clip, root: root)
+        precondition(cached == indexed)
+        print("PASS: catalog metadata indexing never opens a movie with the photo decoder and safely caches its empty photo metadata")
+    }
+}

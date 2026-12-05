@@ -25,6 +25,8 @@ No additional ideas recorded.
 
 ## Completed
 
+- [x] **Network directory discovery and scan diagnostics.** Discover server media from directory entries without file-content/package inspection. Keep Camtasia/Final Cut footage in scope, show the current folder and elapsed/waiting state, avoid blocking discovery on cache invalidation, and keep movies out of photo metadata decoding.
+
 - [x] **Large server libraries and Grid browsing.** Remove Bento and its full-library image inspection; replace repeated network path resolution while grouping/restoring the workspace, find sidecars during enumeration, and show scan progress with cancellation.
 
 - [x] **Siri search actions for Mac.** Add custom-shortcut actions for local visual descriptions and catalog words. Route to the current library/window, search across folders, and provide setup help in the video search toolbar menu. Spoken Siri invocation requires the user's one-time shortcut and Siri setup.
