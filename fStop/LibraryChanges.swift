@@ -30,7 +30,7 @@ extension PhotoScanner {
         }
         func excluded(_ path: String) -> Bool {
             let parts = path.split(separator: "/").map(String.init)
-            if parts.contains(where: { $0.hasPrefix(".") }) { return true }
+            if parts.contains(where: { $0.hasPrefix(".") || isCamtasiaProject(URL(fileURLWithPath: $0)) }) { return true }
             var ancestor = canonicalRoot
             for part in parts.dropLast() {
                 ancestor.appendPathComponent(part)

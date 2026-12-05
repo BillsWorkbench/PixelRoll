@@ -77,12 +77,26 @@ import UniformTypeIdentifiers
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
         try data.write(to: outside.appendingPathComponent("Outside.mov"))
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("LinkedFolder"), withDestinationURL: outside)
-        let unregistered = root.appendingPathComponent("Editing.cmproj", isDirectory: true)
-        try FileManager.default.createDirectory(at: unregistered, withIntermediateDirectories: true)
-        try data.write(to: unregistered.appendingPathComponent("PreservedFootage.mp4"))
+        let projects = ["Editing.cmproj", "Windows.tscproj", "Uppercase.TSCPROJ", "Recording.tccamproj"].map { root.appendingPathComponent($0, isDirectory: true) }
+        for project in projects {
+            try FileManager.default.createDirectory(at: project.appendingPathComponent("media"), withIntermediateDirectories: true)
+            try data.write(to: project.appendingPathComponent("media/Internal.mp4"))
+        }
+        let adjacent = root.appendingPathComponent("Editing.cmproj footage", isDirectory: true)
+        try FileManager.default.createDirectory(at: adjacent, withIntermediateDirectories: true)
+        try data.write(to: adjacent.appendingPathComponent("Original.mp4"))
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("MissingOriginal.mp4"), withDestinationURL: outside.appendingPathComponent("Missing.mp4"))
         let result = await Task.detached { PhotoScanner.scan(root, mode: .directoryEntries) }.value
-        precondition(result.photos.count == 2 && Set(result.photos.map { $0.url.lastPathComponent }) == ["Clip.MOV", "PreservedFootage.mp4"])
+        precondition(result.photos.count == 2 && Set(result.photos.map { $0.url.lastPathComponent }) == ["Clip.MOV", "Original.mp4"])
+        precondition(!result.directories.contains { PhotoScanner.isCamtasiaProject($0) })
+        let local = await Task.detached { PhotoScanner.scan(root) }.value
+        precondition(Set(local.photos.map(\.url)) == Set(result.photos.map(\.url)))
+        for project in projects {
+            precondition(PhotoScanner.scan(project, mode: .directoryEntries).photos.isEmpty)
+            let updated = PhotoScanner.updating(local, root: root, changes: [.file(project.appendingPathComponent("media/Internal.mp4")), .subtree(project)])
+            precondition(Set(updated.photos.map(\.url)) == Set(local.photos.map(\.url)))
+            precondition(try! Data(contentsOf: project.appendingPathComponent("media/Internal.mp4")) == data)
+        }
         let clip = result.photos.first { $0.url.lastPathComponent == "Clip.MOV" }!
         precondition(result.notes[clip.id]?.notes == notes)
         precondition(!result.directories.contains { $0.lastPathComponent == "HiddenProject.photoslibrary" || $0.lastPathComponent == "LinkedFolder" })

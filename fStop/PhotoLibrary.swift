@@ -67,6 +67,7 @@ enum PhotoScanner {
     nonisolated static func scan(_ root: URL, includeNotes: Bool = true,
                                  progress: (@Sendable (LibraryScanProgress) -> Void)? = nil,
                                  mode: LibraryDiscoveryMode = .automatic, accessBookmark: Data? = nil) -> ScanResult {
+        guard !isCamtasiaProject(root) else { return ScanResult(photos: [], unreadableItems: 0, directories: []) }
         let scoped = root.startAccessingSecurityScopedResource()
         defer { if scoped { root.stopAccessingSecurityScopedResource() } }
         let network = mode == .directoryEntries || root.pathComponents.dropFirst().first == "Volumes" || (try? root.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) != true
@@ -137,6 +138,10 @@ enum PhotoScanner {
                 }
                 guard !(record?.symlink ?? values?.isSymbolicLink ?? false) else { continue }
                 if record?.directory ?? values?.isDirectory ?? false {
+                    if isCamtasiaProject(url) {
+                        if !network { enumerator?.skipDescendants() }
+                        continue
+                    }
                     let package = network ? isDirectoryPackage(url) : (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
                     if !package { directories.append(url); if network { pending.append(url) } }
                     continue
@@ -194,11 +199,15 @@ enum PhotoScanner {
             directories: Array(directories), notes: notes, noteErrors: errors, inspectedItems: found.inspectedItems, issues: found.issues)
     }
 
+    nonisolated static func isCamtasiaProject(_ url: URL) -> Bool {
+        ["tscproj", "cmproj", "tccamproj"].contains(url.pathExtension.lowercased())
+    }
+
     nonisolated static func isDirectoryPackage(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
-        // These contain the user's source footage. Traverse them consistently on
-        // network shares even when an installed editor registers them as packages.
-        if ["cmproj", "tccamproj", "fcpbundle", "fcplibrary"].contains(ext) { return false }
+        // Camtasia projects are opaque regardless of installed app registrations.
+        if isCamtasiaProject(url) { return true }
+        if ["fcpbundle", "fcplibrary"].contains(ext) { return false }
         let opaque: Set<String> = ["app", "bundle", "framework", "plugin", "appex", "xcodeproj", "xcworkspace", "photoslibrary", "photolibrary", "imovielibrary", "imovieproj", "theater"]
         if opaque.contains(ext) { return true }
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }

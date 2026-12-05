@@ -17,7 +17,7 @@
 
 ## Known issues
 
-- **SMB stalls on another Mac need confirmation with build 35.** The reported indefinite folder read has not been reproduced on this Mac. Network reads now have a 15-second no-progress deadline, cancellation, and visible incomplete-scan recovery; verify this behavior on the affected Mac.
+- **SMB stalls on another Mac need confirmation with build 36.** The reported indefinite folder read has not been reproduced on this Mac. Network reads now have a 15-second no-progress deadline, cancellation, and visible incomplete-scan recovery; verify this behavior on the affected Mac.
 
 ## Ideas
 
@@ -25,9 +25,11 @@ No additional ideas recorded.
 
 ## Completed
 
+- [x] **Exclude Camtasia projects from cataloging.** Skip .tscproj, .cmproj, and .tccamproj project contents during local/network discovery and incremental refresh, regardless of whether Camtasia is installed. Continue cataloging standalone footage alongside projects; preserve all project contents and sidecars.
+
 - [x] **Bounded server reads and incomplete-scan recovery.** Run network directory and sidecar reads in an isolated read-only worker; stop stalled reads after 15 seconds without progress. Show skipped folders with Retry Scan, stop after repeated server timeouts, and retain previously known media and notes when a folder cannot be read.
 
-- [x] **Network directory discovery and scan diagnostics.** Discover server media from directory entries without file-content/package inspection. Keep Camtasia/Final Cut footage in scope, show the current folder and elapsed/waiting state, avoid blocking discovery on cache invalidation, and keep movies out of photo metadata decoding.
+- [x] **Network directory discovery and scan diagnostics.** Discover server media from directory entries without file-content/package inspection. Keep standalone footage and Final Cut footage in scope, show the current folder and elapsed/waiting state, avoid blocking discovery on cache invalidation, and keep movies out of photo metadata decoding.
 
 - [x] **Large server libraries and Grid browsing.** Remove Bento and its full-library image inspection; replace repeated network path resolution while grouping/restoring the workspace, find sidecars during enumeration, and show scan progress with cancellation.
 
