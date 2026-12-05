@@ -8,6 +8,7 @@ import Combine
 @main
 struct Check {
     @MainActor static func main() async throws {
+        NetworkScanHelper.runIfRequested()
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("fStop-check-" + UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: base) }
@@ -820,6 +821,7 @@ struct Check {
         try await SiriSearchChecks.run(base: base)
         try await LargeLibraryChecks.run(base: base)
         try await NetworkLibraryChecks.run(base: base)
+        try await ScanTimeoutChecks.run(base: base)
         try await VideoExperimentChecks.runRealLibrary()
 
     }

@@ -92,6 +92,7 @@ struct ContentView: View {
             if let photo = developSettings.presetPhoto { SavePresetSheet(library: library, photo: photo) }
         }
         .sheet(isPresented: $showingSiriHelp) { SiriSearchHelp() }
+        .sheet(isPresented: $library.showingScanIssues) { ScanIssuesPanel(library: library) }
         .sheet(isPresented: $library.showingVisualSearch) { VisualSearchPanel(library: library) }
         .sheet(isPresented: $library.showingKeywordReview) { KeywordReviewPanel(library: library) }
         .sheet(isPresented: $library.showingTranscriptions) { TranscriptionPanel(library: library) }
@@ -457,6 +458,13 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
+            if !library.scanIssues.isEmpty && !library.isScanning {
+                HStack {
+                    Label("Some folders could not be scanned. The library is incomplete.", systemImage: "exclamationmark.triangle")
+                    Spacer()
+                    Button("Review and Retry") { library.showingScanIssues = true }
+                }.font(.callout).padding(10)
+            }
             if library.unreadableItems > 0 && !library.isScanning {
                 Divider()
                 Text("\(library.unreadableItems) items couldn’t be read. Check folder permissions and try Refresh.")

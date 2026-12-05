@@ -13,6 +13,7 @@ enum AppAppearance: String {
 
 @main
 struct FStopApp: App {
+    init() { NetworkScanHelper.runIfRequested() }
     var body: some Scene {
         WindowGroup("fStop") {
             FStopWindow()

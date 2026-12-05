@@ -292,7 +292,7 @@ nonisolated struct PhotoNotes: Codable, Equatable, Sendable {
 
 }
 
-struct NotesSnapshot: Sendable, Equatable {
+struct NotesSnapshot: Codable, Sendable, Equatable {
     let notes: PhotoNotes
     let revision: Data?
 }

@@ -135,6 +135,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var scanFolder = ""
     @Published private(set) var scanStarted = Date()
     @Published private(set) var scanUpdated = Date()
+    @Published private(set) var scanIssues: [LibraryScanIssue] = []
+    @Published var showingScanIssues = false
     @Published private(set) var scannedItems = 0
     @Published private(set) var discoveredMedia = 0
     @Published private(set) var isScanning = false
@@ -258,6 +260,7 @@ final class LibraryModel: ObservableObject {
         noteDrafts.removeAll()
         draftBases.removeAll()
         noteSaveErrors.removeAll()
+        scanIssues = []; showingScanIssues = false
         savedNotes.removeAll()
         noteErrors.removeAll()
         waitingForPhotos.removeAll()
@@ -370,6 +373,9 @@ final class LibraryModel: ObservableObject {
 
     private func queueAutomaticRefresh(_ changes: [LibraryChange] = []) {
         pendingChanges.formUnion(changes)
+        // Do not repeatedly retry a known blocked server folder automatically.
+        // Keep pending change notifications until the user retries the scan.
+        guard scanIssues.isEmpty else { return }
         automaticRefreshTask?.cancel()
         automaticRefreshTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
@@ -763,7 +769,7 @@ final class LibraryModel: ObservableObject {
         if !preservingContent { unreadableItems = 0 }
         let previous = allPhotos
         let snapshot = ScanResult(photos: previous, unreadableItems: unreadableItems,
-                                  directories: Array(knownDirectories), notes: savedNotes, noteErrors: noteErrors)
+                                  directories: Array(knownDirectories), notes: savedNotes, noteErrors: noteErrors, issues: scanIssues)
         let report: @Sendable (LibraryScanProgress) -> Void = { [weak self] value in
             Task { @MainActor [weak self] in
                 guard let self, self.scanGeneration == request, value.inspectedItems >= self.scannedItems, self.isScanning || self.isRefreshing else { return }
@@ -772,8 +778,14 @@ final class LibraryModel: ObservableObject {
                 self.scanPhase = value.phase; self.scanFolder = value.folder; self.scanUpdated = Date()
             }
         }
+        let accessBookmark = bookmark
         let worker = Task.detached(priority: background ? .background : .userInitiated) {
-            let result = changes.map { PhotoScanner.updating(snapshot, root: url, changes: $0) } ?? PhotoScanner.scan(url, progress: report)
+            let mounted = url.pathComponents.dropFirst().first == "Volumes"
+            let network = mounted || (try? url.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) != true
+            let found: ScanResult
+            if let changes, !network { found = PhotoScanner.updating(snapshot, root: url, changes: changes, accessBookmark: accessBookmark) }
+            else { found = PhotoScanner.scan(url, progress: report, accessBookmark: accessBookmark) }
+            let result = PhotoScanner.preservingUnscanned(found, from: snapshot)
             let current = Dictionary(uniqueKeysWithValues: result.photos.map { ($0.id, $0) })
             let invalid = Set(previous.filter { current[$0.id] != $0 }.map(\.id))
             // Each cache checks source fingerprints before reuse. A scan must not
@@ -834,6 +846,7 @@ final class LibraryModel: ObservableObject {
                     self.sessionNotice = "The folder “\(selected.lastPathComponent)” is missing or was moved. Showing the top library folder. Pending changes are kept."
                 }
             }
+            self.scanIssues = result.issues
             self.unreadableItems = result.unreadableItems
             self.isScanning = false
             self.isRefreshing = false
@@ -1963,5 +1976,14 @@ extension LibraryModel {
             workspace.showingPreview = false
         }
         voiceSearchNavigation = UUID()
+    }
+}
+
+
+extension LibraryModel {
+    func retryScanIssues() {
+        guard !isScanning, !isRefreshing, !scanIssues.isEmpty, let root else { return }
+        showingScanIssues = false
+        load(root, folder: selectedFolder ?? root, photo: selection.id, preservingContent: true)
     }
 }

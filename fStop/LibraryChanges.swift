@@ -9,8 +9,8 @@ nonisolated enum LibraryChange: Hashable, Sendable {
 
 extension PhotoScanner {
     // Reconcile only paths supplied by FSEvents. Unchanged files retain their IDs and snapshots.
-    nonisolated static func updating(_ snapshot: ScanResult, root: URL, changes: Set<LibraryChange>) -> ScanResult {
-        if changes.contains(.rescan) { return scan(root) }
+    nonisolated static func updating(_ snapshot: ScanResult, root: URL, changes: Set<LibraryChange>, accessBookmark: Data? = nil) -> ScanResult {
+        if changes.contains(.rescan) { return scan(root, accessBookmark: accessBookmark) }
         let scoped = root.startAccessingSecurityScopedResource()
         defer { if scoped { root.stopAccessingSecurityScopedResource() } }
         let canonicalRoot = FolderRenamer.canonicalMissingPath(root)
@@ -44,14 +44,15 @@ extension PhotoScanner {
         var notes = snapshot.notes
         var errors = snapshot.noteErrors
         var inspected = 0
+        var issues: [LibraryScanIssue] = []
         var subtrees = Set<String>()
         var files = Set<String>()
         for change in changes {
             switch change {
-            case .rescan: return scan(root)
+            case .rescan: return scan(root, accessBookmark: accessBookmark)
             case .subtree(let url):
                 guard let path = relative(url) else { continue }
-                if path.isEmpty { return scan(root) }
+                if path.isEmpty { return scan(root, accessBookmark: accessBookmark) }
                 if !excluded(path) { subtrees.insert(path) }
             case .file(let url):
                 guard let path = relative(url) else { continue }
@@ -73,7 +74,7 @@ extension PhotoScanner {
             do { values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .isHiddenKey]) }
             catch {
                 let error = error as NSError
-                if error.domain != NSCocoaErrorDomain || ![NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { return scan(root) }
+                if error.domain != NSCocoaErrorDomain || ![NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { return scan(root, accessBookmark: accessBookmark) }
                 for path in Array(photos.keys) where inside(path, scope) { remove(path) }
                 directories = directories.filter { !inside($0.key, scope) }
                 continue
@@ -81,9 +82,10 @@ extension PhotoScanner {
             for path in Array(photos.keys) where inside(path, scope) { remove(path) }
             directories = directories.filter { !inside($0.key, scope) }
             guard values.isDirectory == true, values.isSymbolicLink != true, values.isPackage != true, values.isHidden != true else { continue }
-            let found = scan(url)
+            let found = scan(url, accessBookmark: accessBookmark)
             // A partial subtree cannot prove deletions; a full recovery scan reports access problems.
-            if found.unreadableItems > 0 { return scan(root) }
+            if found.unreadableItems > 0 && found.issues.isEmpty { return scan(root, accessBookmark: accessBookmark) }
+            issues += found.issues
             inspected += found.inspectedItems
             directories[scope] = url
             for directory in found.directories { if let path = relative(directory) { directories[path] = directory } }
@@ -99,7 +101,7 @@ extension PhotoScanner {
             do { values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey, .contentTypeKey, .contentModificationDateKey, .fileSizeKey]) }
             catch {
                 let error = error as NSError
-                if error.domain != NSCocoaErrorDomain || ![NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { return scan(root) }
+                if error.domain != NSCocoaErrorDomain || ![NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { return scan(root, accessBookmark: accessBookmark) }
                 remove(path)
                 continue
             }
@@ -121,6 +123,6 @@ extension PhotoScanner {
         return ScanResult(photos: photos.values.sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending },
                           unreadableItems: snapshot.unreadableItems,
                           directories: directories.values.sorted { $0.path < $1.path }, notes: notes, noteErrors: errors,
-                          inspectedItems: inspected)
+                          inspectedItems: inspected, issues: issues)
     }
 }

@@ -80,6 +80,7 @@ import UniformTypeIdentifiers
         let unregistered = root.appendingPathComponent("Editing.cmproj", isDirectory: true)
         try FileManager.default.createDirectory(at: unregistered, withIntermediateDirectories: true)
         try data.write(to: unregistered.appendingPathComponent("PreservedFootage.mp4"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("MissingOriginal.mp4"), withDestinationURL: outside.appendingPathComponent("Missing.mp4"))
         let result = await Task.detached { PhotoScanner.scan(root, mode: .directoryEntries) }.value
         precondition(result.photos.count == 2 && Set(result.photos.map { $0.url.lastPathComponent }) == ["Clip.MOV", "PreservedFootage.mp4"])
         let clip = result.photos.first { $0.url.lastPathComponent == "Clip.MOV" }!
@@ -95,5 +96,49 @@ import UniformTypeIdentifiers
         let cached = await metadata.entry(for: clip, root: root)
         precondition(cached == indexed)
         print("PASS: catalog metadata indexing never opens a movie with the photo decoder and safely caches its empty photo metadata")
+    }
+}
+
+@MainActor enum ScanTimeoutChecks {
+    static func run(base: URL) async throws {
+        let root = base.appendingPathComponent("TimedNetworkScan", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let video = root.appendingPathComponent("Original.mp4"), original = Data("original video".utf8)
+        try original.write(to: video)
+        let notes = PhotoNotes(rating: 4, keywords: ["Keep"], caption: "Keep existing notes")
+        let snapshot = try await NotesStore.shared.save(notes, photo: video, access: root, expected: nil)
+        let worker = NetworkScanIO(root: root)
+        let listing = try worker.directory(root)
+        precondition(listing.contains { $0.name == video.lastPathComponent && $0.regular && !$0.symlink })
+        let reread = try worker.notes(video)
+        precondition(reread == snapshot)
+        precondition(try! Data(contentsOf: video) == original)
+        print("PASS: actual read-only child worker lists entries and round-trips complete sidecar snapshots without changing originals")
+
+        let blocked = NetworkScanIO(root: root, timeout: 0.2, executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["10"])
+        let start = Date()
+        do { _ = try blocked.directory(root); preconditionFailure("Stalled helper did not time out") }
+        catch ScanIOFailure.timedOut {}
+        precondition(Date().timeIntervalSince(start) < 3)
+        let cancelled = Task.detached { () throws -> [ScanDirectoryEntry] in
+            let io = NetworkScanIO(root: root, timeout: 10, executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["10"])
+            return try io.directory(root)
+        }
+        try await Task.sleep(for: .milliseconds(100)); let cancelledAt = Date(); cancelled.cancel()
+        do { _ = try await cancelled.value; preconditionFailure("Cancelled helper returned success") }
+        catch is CancellationError {}
+        precondition(Date().timeIntervalSince(cancelledAt) < 3)
+        print("PASS: genuinely unresponsive worker is terminated on deadline, and cancellation does not wait for its blocked operation")
+
+        let issue = LibraryScanIssue(folder: root, item: video.lastPathComponent, message: "Simulated server timeout")
+        let previous = ScanResult(photos: [PhotoFile(url: video)], unreadableItems: 0, directories: [root], notes: [video: snapshot])
+        let failed = ScanResult(photos: [], unreadableItems: 1, directories: [], issues: [issue])
+        let kept = PhotoScanner.preservingUnscanned(failed, from: previous)
+        precondition(kept.photos.map(\.id) == [video] && kept.notes[video] == snapshot && kept.issues == [issue])
+        let failedNotes = ScanResult(photos: previous.photos, unreadableItems: 0, directories: [], noteErrors: [video: "Timeout"], issues: [issue])
+        let retainedNotes = PhotoScanner.preservingUnscanned(failedNotes, from: previous)
+        precondition(retainedNotes.notes[video] == snapshot && retainedNotes.noteErrors[video] == "Timeout")
+        precondition(try! Data(contentsOf: NotesStore.sidecar(for: video)) == snapshot.revision)
+        print("PASS: timed-out folders retain previously known media/notes and expose scan issues rather than treating unreadable items as deleted")
     }
 }

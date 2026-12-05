@@ -2,6 +2,7 @@ import Foundation
 
 @main struct TranscriptionBatchSmoke {
     @MainActor static func main() async throws {
+        NetworkScanHelper.runIfRequested()
         let args = CommandLine.arguments
         guard args.count >= 4 else { fatalError("Expected library, output folder, and relative video paths") }
         let root = URL(fileURLWithPath: args[1], isDirectory: true)

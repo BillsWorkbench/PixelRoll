@@ -5,6 +5,7 @@ import AppIntents
 
 @main struct VideoIntelligenceProbe {
     @MainActor static func main() {
+        NetworkScanHelper.runIfRequested()
         let app = NSApplication.shared; app.setActivationPolicy(.accessory)
         Task { @MainActor in
             do { try await run(); app.terminate(nil) }
